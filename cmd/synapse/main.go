@@ -19,6 +19,7 @@ import (
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/database"
 	"github.com/oartemiy/synapse/internal/identity"
+	"github.com/oartemiy/synapse/internal/members"
 	"github.com/oartemiy/synapse/internal/portal"
 	"github.com/oartemiy/synapse/internal/provider"
 )
@@ -70,7 +71,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	go purge(ctx, ids)
 	server := &http.Server{
-		Addr: cfg.Listen, Handler: portal.New(cfg, ids, oidc),
+		Addr: cfg.Listen, Handler: portal.New(cfg, ids, members.NewCreator(ids), oidc),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}

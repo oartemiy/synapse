@@ -18,6 +18,7 @@ import (
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
+	"github.com/oartemiy/synapse/internal/members"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
@@ -27,14 +28,15 @@ var pages string
 var views = template.Must(template.New("portal").Parse(pages))
 
 type Portal struct {
-	cfg    config.Config
-	ids    *identity.Service
-	oidc   *provider.Provider
-	secure bool
+	cfg     config.Config
+	ids     *identity.Service
+	members members.Creator
+	oidc    *provider.Provider
+	secure  bool
 }
 
-func New(cfg config.Config, ids *identity.Service, oidc *provider.Provider) http.Handler {
-	p := &Portal{cfg: cfg, ids: ids, oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://")}
+func New(cfg config.Config, ids *identity.Service, memberCreator members.Creator, oidc *provider.Provider) http.Handler {
+	p := &Portal{cfg: cfg, ids: ids, members: memberCreator, oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://")}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /{$}", p.home)
 	m.HandleFunc("GET /login", p.loginPage)
@@ -174,7 +176,7 @@ func (p *Portal) profile(w http.ResponseWriter, r *http.Request, session identit
 		return
 	}
 	page(w, status, "profile", pageData{
-		User: session.User, Admin: acl.Allowed(session.Principal(), acl.CreateUser, ""),
+		User: session.User, Admin: members.CanCreate(session.Principal()),
 		CSRF: p.browser(w, r), HubURL: p.cfg.HubURL, Error: message, Created: r.URL.Query().Get("created"),
 	})
 }
@@ -317,9 +319,10 @@ func (p *Portal) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, session.User)
 }
 
-func (p *Portal) requireAdmin(w http.ResponseWriter, r *http.Request) (identity.Session, bool) {
+func (p *Portal) requireMemberCreator(w http.ResponseWriter, r *http.Request) (identity.Session, bool) {
+	// Reject unauthorized requests before parsing credentials; the use case also enforces authorization.
 	session, ok := p.require(w, r)
-	if ok && !acl.Allowed(session.Principal(), acl.CreateUser, "") {
+	if ok && !members.CanCreate(session.Principal()) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return identity.Session{}, false
 	}
@@ -332,7 +335,8 @@ type newUser struct {
 }
 
 func (p *Portal) createUserAPI(w http.ResponseWriter, r *http.Request) {
-	if _, ok := p.requireAdmin(w, r); !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireMemberCreator(w, r)
+	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
 	}
 	decoder := json.NewDecoder(r.Body)
@@ -342,7 +346,7 @@ func (p *Portal) createUserAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid request", http.StatusBadRequest)
 		return
 	}
-	user, err := p.ids.Create(r.Context(), input.Username, input.Password, acl.Member)
+	user, err := p.members.Create(r.Context(), session.Principal(), input.Username, input.Password)
 	if err != nil {
 		status, message := creationError(err)
 		http.Error(w, message, status)
@@ -352,21 +356,23 @@ func (p *Portal) createUserAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) createUserForm(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.requireAdmin(w, r)
+	session, ok := p.requireMemberCreator(w, r)
 	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
 		return
 	}
-	_, err := p.ids.Create(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), acl.Member)
+	user, err := p.members.Create(r.Context(), session.Principal(), r.PostForm.Get("username"), r.PostForm.Get("password"))
 	if err != nil {
 		status, message := creationError(err)
 		p.profile(w, r, session, status, message)
 		return
 	}
-	http.Redirect(w, r, "/?"+url.Values{"created": {r.PostForm.Get("username")}}.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, "/?"+url.Values{"created": {user.Username}}.Encode(), http.StatusSeeOther)
 }
 
 func creationError(err error) (status int, message string) {
 	switch {
+	case errors.Is(err, members.ErrForbidden):
+		return http.StatusForbidden, "Forbidden"
 	case errors.Is(err, identity.ErrInput):
 		return http.StatusBadRequest, identity.ErrInput.Error()
 	case errors.Is(err, identity.ErrDuplicate):

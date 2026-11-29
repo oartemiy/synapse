@@ -21,6 +21,7 @@ import (
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/database"
 	"github.com/oartemiy/synapse/internal/identity"
+	"github.com/oartemiy/synapse/internal/members"
 	"github.com/oartemiy/synapse/internal/portal"
 	"github.com/oartemiy/synapse/internal/provider"
 )
@@ -153,7 +154,8 @@ func TestPortalOIDC(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return portal.New(cfg, identity.New(pool, cfg.SessionTTL), p)
+		identities := identity.New(pool, cfg.SessionTTL)
+		return portal.New(cfg, identities, members.NewCreator(identities), p)
 	}
 	handler := makeHandler()
 	anonymous, admin, member := newBrowser(handler), newBrowser(handler), newBrowser(handler)
@@ -169,6 +171,17 @@ func TestPortalOIDC(t *testing.T) {
 		member.login(t, "member")
 		status(t, member.request(http.MethodPost, "/api/users", "application/json", creation,
 			map[string]string{"X-CSRF-Token": member.cookies["__Host-synapse_browser"].Value}), http.StatusForbidden)
+		form := url.Values{"username": {"form_member"}, "password": {password}}
+		status(t, anonymous.form("/users", form), http.StatusUnauthorized)
+		form.Set("csrf", member.cookies["__Host-synapse_browser"].Value)
+		status(t, member.form("/users", form), http.StatusForbidden)
+		form.Set("csrf", admin.cookies["__Host-synapse_browser"].Value)
+		created := admin.form("/users", form)
+		status(t, created, http.StatusSeeOther)
+		if created.Header().Get("Location") != "/?created=form_member" {
+			t.Fatal("form did not redirect to the creation confirmation")
+		}
+		status(t, admin.form("/users", form), http.StatusConflict)
 		old := member.cookies["__Host-synapse_session"]
 		member.login(t, "member")
 		if member.cookies[old.Name].Value == old.Value {
