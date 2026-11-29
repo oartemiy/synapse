@@ -19,6 +19,7 @@ import (
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/members"
+	"github.com/oartemiy/synapse/internal/projects"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
@@ -28,15 +29,16 @@ var pages string
 var views = template.Must(template.New("portal").Parse(pages))
 
 type Portal struct {
-	cfg     config.Config
-	ids     *identity.Service
-	members members.Creator
-	oidc    *provider.Provider
-	secure  bool
+	cfg      config.Config
+	ids      *identity.Service
+	members  members.Creator
+	projects *projects.Service
+	oidc     *provider.Provider
+	secure   bool
 }
 
-func New(cfg config.Config, ids *identity.Service, memberCreator members.Creator, oidc *provider.Provider) http.Handler {
-	p := &Portal{cfg: cfg, ids: ids, members: memberCreator, oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://")}
+func New(cfg config.Config, ids *identity.Service, memberCreator members.Creator, projectService *projects.Service, oidc *provider.Provider) http.Handler {
+	p := &Portal{cfg: cfg, ids: ids, members: memberCreator, projects: projectService, oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://")}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /{$}", p.home)
 	m.HandleFunc("GET /login", p.loginPage)
@@ -45,6 +47,11 @@ func New(cfg config.Config, ids *identity.Service, memberCreator members.Creator
 	m.HandleFunc("POST /users", p.createUserForm)
 	m.HandleFunc("GET /api/me", p.me)
 	m.HandleFunc("POST /api/users", p.createUserAPI)
+	m.HandleFunc("GET /api/projects", p.listProjects)
+	m.HandleFunc("POST /api/projects", p.createProject)
+	m.HandleFunc("GET /api/projects/{project}", p.getProject)
+	m.HandleFunc("PUT /api/projects/{project}/members/{user}", p.assignProjectPermission)
+	m.HandleFunc("DELETE /api/projects/{project}/members/{user}", p.revokeProjectPermission)
 	m.HandleFunc("GET "+provider.LoginPath, p.authorize)
 	m.HandleFunc("GET /authorize", p.protocolBrowser)
 	m.HandleFunc("GET "+provider.CallbackPath, p.protocolBrowser)
@@ -339,11 +346,8 @@ func (p *Portal) createUserAPI(w http.ResponseWriter, r *http.Request) {
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
 	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
 	var input newUser
-	if err := decoder.Decode(&input); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
-		http.Error(w, "Invalid request", http.StatusBadRequest)
+	if !readJSON(w, r, &input) {
 		return
 	}
 	user, err := p.members.Create(r.Context(), session.Principal(), input.Username, input.Password)
@@ -380,6 +384,16 @@ func creationError(err error) (status int, message string) {
 	default:
 		return http.StatusServiceUnavailable, "Service unavailable"
 	}
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, input any) bool {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(input); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		http.Error(w, "Invalid request", http.StatusBadRequest)
+		return false
+	}
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {

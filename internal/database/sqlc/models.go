@@ -33,6 +33,19 @@ type OidcRequest struct {
 	Consumed      bool
 }
 
+type Project struct {
+	ID        string
+	Name      string
+	OwnerID   string
+	CreatedAt pgtype.Timestamptz
+}
+
+type ProjectMembership struct {
+	ProjectID  string
+	UserID     string
+	Permission string
+}
+
 type Session struct {
 	ID              string
 	UserID          string

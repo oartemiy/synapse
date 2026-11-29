@@ -23,6 +23,7 @@ import (
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/members"
 	"github.com/oartemiy/synapse/internal/portal"
+	"github.com/oartemiy/synapse/internal/projects"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
@@ -155,7 +156,7 @@ func TestPortalOIDC(t *testing.T) {
 			t.Fatal(err)
 		}
 		identities := identity.New(pool, cfg.SessionTTL)
-		return portal.New(cfg, identities, members.NewCreator(identities), p)
+		return portal.New(cfg, identities, members.NewCreator(identities), projects.New(pool), p)
 	}
 	handler := makeHandler()
 	anonymous, admin, member := newBrowser(handler), newBrowser(handler), newBrowser(handler)

@@ -1,0 +1,100 @@
+package portal
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/projects"
+)
+
+func (p *Portal) listProjects(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.require(w, r)
+	if !ok {
+		return
+	}
+	result, err := p.projects.List(r.Context(), session.Principal())
+	if err != nil {
+		projectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (p *Portal) getProject(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.require(w, r)
+	if !ok {
+		return
+	}
+	result, err := p.projects.Get(r.Context(), session.Principal(), r.PathValue("project"))
+	if err != nil {
+		projectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.require(w, r)
+	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+		return
+	}
+	var input struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	result, err := p.projects.Create(r.Context(), session.Principal(), input.Name)
+	if err != nil {
+		projectError(w, err)
+		return
+	}
+	w.Header().Set("Location", "/api/projects/"+result.ID)
+	writeJSON(w, http.StatusCreated, result)
+}
+
+func (p *Portal) assignProjectPermission(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.require(w, r)
+	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+		return
+	}
+	var input struct {
+		Permission acl.ProjectPermission `json:"permission"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	err := p.projects.AssignPermission(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"), input.Permission)
+	if err != nil {
+		projectError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (p *Portal) revokeProjectPermission(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.require(w, r)
+	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+		return
+	}
+	err := p.projects.RevokePermission(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"))
+	if err != nil {
+		projectError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func projectError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, projects.ErrForbidden):
+		http.Error(w, "Forbidden", http.StatusForbidden)
+	case errors.Is(err, projects.ErrInvalid):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, projects.ErrNotFound):
+		http.Error(w, "Not found", http.StatusNotFound)
+	default:
+		http.Error(w, "Service unavailable", http.StatusServiceUnavailable)
+	}
+}
