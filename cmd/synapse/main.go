@@ -1,11 +1,137 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/term"
+
+	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/config"
+	"github.com/oartemiy/synapse/internal/database"
+	"github.com/oartemiy/synapse/internal/identity"
+	"github.com/oartemiy/synapse/internal/portal"
+	"github.com/oartemiy/synapse/internal/provider"
 )
 
 func main() {
-	fmt.Printf("Implement me!!!")
-	os.Exit(1)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err != nil {
+		slog.Error("synapse", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	switch {
+	case len(args) == 0, len(args) == 1 && args[0] == "migrate", len(args) == 2 && args[0] == "create-admin":
+	default:
+		return errors.New("usage: synapse [migrate | create-admin USERNAME]")
+	}
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return errors.New("invalid database configuration")
+	}
+	defer pool.Close()
+	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := database.Migrate(startup, pool); err != nil {
+		return errors.New("database migration failed")
+	}
+	if len(args) == 1 {
+		return nil
+	}
+	if len(args) == 2 {
+		return createAdmin(ctx, identity.New(pool, 0), args[1])
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ids := identity.New(pool, cfg.SessionTTL)
+	oidc, err := provider.New(startup, pool, cfg)
+	if err != nil {
+		return fmt.Errorf("configure OIDC provider: %w", err)
+	}
+	go purge(ctx, ids)
+	server := &http.Server{
+		Addr: cfg.Listen, Handler: portal.New(cfg, ids, oidc),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			slog.Error("HTTP shutdown", "error", err)
+		}
+	}()
+	slog.Info("portal listening", "issuer", cfg.Issuer)
+	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	<-done
+	return nil
+}
+
+func purge(ctx context.Context, ids *identity.Service) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		if err := ids.Purge(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("purge expired authentication state failed")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func createAdmin(ctx context.Context, ids *identity.Service, username string) error {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return errors.New("create-admin requires an interactive terminal")
+	}
+	_, _ = fmt.Fprint(os.Stderr, "Administrator password: ")
+	password, err := term.ReadPassword(fd)
+	_, _ = fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return err
+	}
+	defer clear(password)
+	_, _ = fmt.Fprint(os.Stderr, "Confirm password: ")
+	confirmation, err := term.ReadPassword(fd)
+	_, _ = fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return err
+	}
+	defer clear(confirmation)
+	if !bytes.Equal(password, confirmation) {
+		return errors.New("passwords do not match")
+	}
+	if _, err := ids.Create(ctx, username, string(password), acl.Admin); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(os.Stdout, "Administrator created")
+	return nil
 }

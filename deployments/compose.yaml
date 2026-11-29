@@ -1,0 +1,57 @@
+name: synapse
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: synapse
+      POSTGRES_DB: synapse
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "synapse", "-d", "synapse"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  portal:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile
+    environment:
+      DATABASE_URL: "postgres://synapse:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/synapse?sslmode=disable"
+      SYNAPSE_ISSUER: http://portal.localhost:8080
+      SYNAPSE_LISTEN: ":8080"
+      SYNAPSE_SESSION_TTL: 8h
+      SYNAPSE_HUB_URL: http://hub.localhost:8000/hub/home
+      SYNAPSE_HUB_LOGOUT_URL: http://hub.localhost:8000/hub/logout
+      SYNAPSE_OIDC_CLIENTS: >-
+        [{"id":"jupyterhub","secret_env":"JUPYTERHUB_CLIENT_SECRET","redirect_uris":["http://hub.localhost:8000/hub/oauth_callback"]}]
+      JUPYTERHUB_CLIENT_SECRET: "${JUPYTERHUB_CLIENT_SECRET:?set JUPYTERHUB_CLIENT_SECRET}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      default:
+        aliases: [portal.localhost]
+    depends_on:
+      db:
+        condition: service_healthy
+  hub:
+    build:
+      context: .
+      dockerfile: Dockerfile.hub
+    environment:
+      SYNAPSE_ISSUER: http://portal.localhost:8080
+      JUPYTERHUB_PUBLIC_URL: http://hub.localhost:8000
+      JUPYTERHUB_CLIENT_SECRET: "${JUPYTERHUB_CLIENT_SECRET:?set JUPYTERHUB_CLIENT_SECRET}"
+    command: ["jupyterhub", "-f", "/etc/jupyterhub/jupyterhub_config.py"]
+    working_dir: /srv/jupyterhub
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - hub:/srv/jupyterhub
+    depends_on:
+      - portal
+
+volumes:
+  postgres:
+  hub:

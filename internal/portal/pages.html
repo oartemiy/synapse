@@ -1,0 +1,45 @@
+{{define "login"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · Synapse</title></head>
+<body>
+<main>
+<h1>Sign in to Synapse</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/login">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="request_id" value="{{.RequestID}}">
+  <p><label>Username <input name="username" autocomplete="username" required autofocus></label></p>
+  <p><label>Password <input type="password" name="password" autocomplete="current-password" required></label></p>
+  <button type="submit">Sign in</button>
+</form>
+</main>
+</body>
+</html>{{end}}
+{{define "profile"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Profile · Synapse</title></head>
+<body>
+<main>
+<h1>{{.User.Username}}</h1>
+<dl><dt>Role</dt><dd>{{.User.Role}}</dd><dt>Account ID</dt><dd><code>{{.User.ID}}</code></dd></dl>
+<p><a href="{{.HubURL}}">Open JupyterHub</a></p>
+<form method="post" action="/logout">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button type="submit">Sign out</button>
+</form>
+{{if .Admin}}
+<section>
+<h2>Create member</h2>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+{{if .Created}}<p role="status">Member {{.Created}} created.</p>{{end}}
+<form method="post" action="/users">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <p><label>Member username <input name="username" pattern="[a-z][a-z0-9_]{2,31}" required></label></p>
+  <p><label>Member password <input type="password" name="password" autocomplete="new-password" minlength="12" required></label></p>
+  <button type="submit">Create member</button>
+</form>
+</section>
+{{end}}
+</main>
+</body>
+</html>{{end}}
