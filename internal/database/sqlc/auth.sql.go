@@ -12,7 +12,7 @@ import (
 )
 
 const accessToken = `-- name: AccessToken :one
-SELECT s.user_id, t.scopes, t.client_id
+SELECT s.user_id, t.scopes, t.client_id, t.resource
 FROM oidc_access_tokens t JOIN sessions s ON s.id = t.session_id
 WHERE t.id = $1 AND t.expires_at > now() AND s.expires_at > now()
 `
@@ -21,12 +21,18 @@ type AccessTokenRow struct {
 	UserID   string
 	Scopes   []string
 	ClientID string
+	Resource string
 }
 
 func (q *Queries) AccessToken(ctx context.Context, id string) (AccessTokenRow, error) {
 	row := q.db.QueryRow(ctx, accessToken, id)
 	var i AccessTokenRow
-	err := row.Scan(&i.UserID, &i.Scopes, &i.ClientID)
+	err := row.Scan(
+		&i.UserID,
+		&i.Scopes,
+		&i.ClientID,
+		&i.Resource,
+	)
 	return i, err
 }
 
@@ -122,6 +128,24 @@ func (q *Queries) Credentials(ctx context.Context, username string) (Credentials
 	return i, err
 }
 
+const declineRequest = `-- name: DeclineRequest :execrows
+DELETE FROM oidc_requests
+WHERE id = $1 AND browser_id = $2 AND session_id IS NULL AND expires_at > now()
+`
+
+type DeclineRequestParams struct {
+	ID        string
+	BrowserID string
+}
+
+func (q *Queries) DeclineRequest(ctx context.Context, arg DeclineRequestParams) (int64, error) {
+	result, err := q.db.Exec(ctx, declineRequest, arg.ID, arg.BrowserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteRequest = `-- name: DeleteRequest :exec
 DELETE FROM oidc_requests WHERE id = $1
 `
@@ -143,12 +167,12 @@ func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 const issueAccessToken = `-- name: IssueAccessToken :execrows
 WITH redeemed AS (
     UPDATE oidc_requests r SET consumed = true FROM sessions s
-    WHERE r.id = $5 AND r.code_expires_at > now() AND r.expires_at > now() AND NOT r.consumed
+    WHERE r.id = $6 AND r.code_expires_at > now() AND r.expires_at > now() AND NOT r.consumed
       AND s.id = r.session_id AND s.expires_at > now()
     RETURNING r.session_id
 )
-INSERT INTO oidc_access_tokens (id, session_id, client_id, scopes, expires_at)
-SELECT $1, session_id, $2, $3, $4 FROM redeemed
+INSERT INTO oidc_access_tokens (id, session_id, client_id, scopes, expires_at, resource)
+SELECT $1, session_id, $2, $3, $4, $5 FROM redeemed
 `
 
 type IssueAccessTokenParams struct {
@@ -156,6 +180,7 @@ type IssueAccessTokenParams struct {
 	ClientID  string
 	Scopes    []string
 	ExpiresAt pgtype.Timestamptz
+	Resource  string
 	RequestID string
 }
 
@@ -165,6 +190,7 @@ func (q *Queries) IssueAccessToken(ctx context.Context, arg IssueAccessTokenPara
 		arg.ClientID,
 		arg.Scopes,
 		arg.ExpiresAt,
+		arg.Resource,
 		arg.RequestID,
 	)
 	if err != nil {
@@ -267,6 +293,40 @@ func (q *Queries) RequestByID(ctx context.Context, id string) (RequestByIDRow, e
 		&i.Request,
 		&i.Subject,
 		&i.AuthenticatedAt,
+	)
+	return i, err
+}
+
+const resourceToken = `-- name: ResourceToken :one
+SELECT s.user_id, ur.role, t.client_id, t.scopes, t.expires_at
+FROM oidc_access_tokens t
+JOIN sessions s ON s.id = t.session_id
+JOIN user_roles ur ON ur.user_id = s.user_id
+WHERE t.id = $1 AND t.resource = $2 AND t.expires_at > now() AND s.expires_at > now()
+`
+
+type ResourceTokenParams struct {
+	ID       string
+	Resource string
+}
+
+type ResourceTokenRow struct {
+	UserID    string
+	Role      string
+	ClientID  string
+	Scopes    []string
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) ResourceToken(ctx context.Context, arg ResourceTokenParams) (ResourceTokenRow, error) {
+	row := q.db.QueryRow(ctx, resourceToken, arg.ID, arg.Resource)
+	var i ResourceTokenRow
+	err := row.Scan(
+		&i.UserID,
+		&i.Role,
+		&i.ClientID,
+		&i.Scopes,
+		&i.ExpiresAt,
 	)
 	return i, err
 }

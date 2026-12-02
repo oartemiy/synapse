@@ -50,7 +50,7 @@ type Provider struct {
 }
 
 func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) (*Provider, error) {
-	store := &storage{pool: pool, q: db.New(pool), clients: make(map[string]client)}
+	store := &storage{pool: pool, q: db.New(pool), clients: make(map[string]client), mcpResource: cfg.MCPResource()}
 	insecure := strings.HasPrefix(cfg.Issuer, "http://")
 	for _, registration := range cfg.Clients {
 		store.clients[registration.ID] = client{registration, insecure}
@@ -63,9 +63,13 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) (*Provider,
 	if insecure {
 		options = append(options, op.WithAllowInsecure())
 	}
+	scopes := []string{oidc.ScopeOpenID, oidc.ScopeProfile}
+	if store.mcpResource != "" {
+		scopes = append(scopes, config.ProjectsReadScope)
+	}
 	p, err := op.NewProvider(&op.Config{
 		CryptoKey: cryptoKey, CryptoKeyId: store.signing.ID(), CodeMethodS256: true,
-		AuthMethodPost: true, SupportedScopes: []string{oidc.ScopeOpenID, oidc.ScopeProfile},
+		AuthMethodPost: true, SupportedScopes: scopes,
 		SupportedClaims:          []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "preferred_username"},
 		DefaultLogoutRedirectURI: "/",
 	}, store, op.StaticIssuer(cfg.Issuer), options...)
@@ -142,7 +146,7 @@ func (c client) DevMode() bool                     { return c.dev }
 func (client) RestrictAdditionalIdTokenScopes() func([]string) []string     { return keepScopes }
 func (client) RestrictAdditionalAccessTokenScopes() func([]string) []string { return keepScopes }
 func keepScopes(scopes []string) []string                                   { return scopes }
-func (client) IsScopeAllowed(string) bool                                   { return false }
+func (c client) IsScopeAllowed(scope string) bool                           { return c.MCP && scope == config.ProjectsReadScope }
 func (client) IDTokenUserinfoClaimsAssertion() bool                         { return false }
 func (client) ClockSkew() time.Duration                                     { return 0 }
 
@@ -151,6 +155,7 @@ type AuthRequest struct {
 	id       string
 	subject  string
 	authTime time.Time
+	Resource string `json:"resource,omitempty"`
 }
 
 func (r *AuthRequest) GetID() string                      { return r.id }
@@ -194,11 +199,12 @@ func (signingKey) Use() string                                 { return "sig" }
 func (s signingKey) Key() any                                  { return s.key }
 
 type storage struct {
-	pool    *pgxpool.Pool
-	q       *db.Queries
-	clients map[string]client
-	signing signingKey
-	public  signingKey
+	mcpResource string
+	pool        *pgxpool.Pool
+	q           *db.Queries
+	clients     map[string]client
+	signing     signingKey
+	public      signingKey
 }
 
 var _ op.Storage = (*storage)(nil)
@@ -255,9 +261,26 @@ func (s *storage) AuthorizeClientIDSecret(_ context.Context, id, secret string) 
 }
 
 func (s *storage) CreateAuthRequest(ctx context.Context, data *oidc.AuthRequest, _ string) (op.AuthRequest, error) {
-	if !slices.Contains(data.Scopes, oidc.ScopeOpenID) ||
-		slices.ContainsFunc(data.Scopes, func(scope string) bool { return scope != oidc.ScopeOpenID && scope != oidc.ScopeProfile }) {
-		return nil, oidc.ErrInvalidScope()
+	resource := requestedResource(ctx)
+	registration := s.clients[data.ClientID]
+	if registration.MCP {
+		if resource == "" || resource != s.mcpResource {
+			return nil, oidc.ErrInvalidTarget()
+		}
+		if len(data.Scopes) != 1 || data.Scopes[0] != config.ProjectsReadScope {
+			return nil, oidc.ErrInvalidScope()
+		}
+		if data.MaxAge != nil {
+			return nil, oidc.ErrInvalidRequest().WithDescription("max_age is unavailable for this OAuth client")
+		}
+	} else {
+		if resource != "" {
+			return nil, oidc.ErrInvalidTarget()
+		}
+		if !slices.Contains(data.Scopes, oidc.ScopeOpenID) ||
+			slices.ContainsFunc(data.Scopes, func(scope string) bool { return scope != oidc.ScopeOpenID && scope != oidc.ScopeProfile }) {
+			return nil, oidc.ErrInvalidScope()
+		}
 	}
 	for _, prompt := range data.Prompt {
 		if prompt != oidc.PromptNone && prompt != oidc.PromptLogin {
@@ -267,7 +290,7 @@ func (s *storage) CreateAuthRequest(ctx context.Context, data *oidc.AuthRequest,
 	if data.IDTokenHint != "" || (data.ResponseMode != "" && data.ResponseMode != oidc.ResponseModeQuery) {
 		return nil, oidc.ErrInvalidRequest().WithDescription("unsupported authorization parameters")
 	}
-	if data.CodeChallenge != "" || data.CodeChallengeMethod != "" || s.clients[data.ClientID].Secret == "" {
+	if data.CodeChallenge != "" || data.CodeChallengeMethod != "" || (registration.MCP || registration.Secret == "") {
 		decoded, err := base64.RawURLEncoding.Strict().DecodeString(data.CodeChallenge)
 		if err != nil || len(decoded) != 32 || data.CodeChallengeMethod != oidc.CodeChallengeMethodS256 {
 			return nil, oidc.ErrInvalidRequest().WithDescription("a valid PKCE S256 challenge is required")
@@ -277,19 +300,20 @@ func (s *storage) CreateAuthRequest(ctx context.Context, data *oidc.AuthRequest,
 		return nil, oidc.ErrInvalidRequest()
 	}
 	id := identity.RandomToken()
-	payload, err := json.Marshal(data)
+	request := &AuthRequest{AuthRequest: *data, id: id, Resource: resource}
+	payload, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
 	err = s.q.CreateRequest(ctx, db.CreateRequestParams{
 		ID: id, BrowserID: browserID(ctx), Request: payload, ExpiresAt: identity.Timestamp(time.Now().Add(10 * time.Minute)),
 	})
-	return &AuthRequest{AuthRequest: *data, id: id}, err
+	return request, err
 }
 
-func loadRequest(id, subject string, authTime time.Time, payload []byte) (op.AuthRequest, error) {
+func loadRequest(id, subject string, authTime time.Time, payload []byte) (*AuthRequest, error) {
 	r := &AuthRequest{id: id, subject: subject, authTime: authTime}
-	return r, json.Unmarshal(payload, &r.AuthRequest)
+	return r, json.Unmarshal(payload, r)
 }
 
 func (s *storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
@@ -308,7 +332,14 @@ func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRe
 	if err != nil {
 		return nil, err
 	}
-	return loadRequest(row.ID, row.Subject, row.AuthenticatedAt.Time, row.Request)
+	request, err := loadRequest(row.ID, row.Subject, row.AuthenticatedAt.Time, row.Request)
+	if err != nil {
+		return nil, err
+	}
+	if request.Resource != requestedResource(ctx) {
+		return nil, oidc.ErrInvalidTarget()
+	}
+	return request, nil
 }
 
 func (s *storage) SaveAuthCode(ctx context.Context, id, code string) error {
@@ -332,7 +363,7 @@ func (s *storage) CreateAccessToken(ctx context.Context, token op.TokenRequest) 
 	}
 	id, expiry := identity.RandomToken(), time.Now().Add(5*time.Minute)
 	n, err := s.q.IssueAccessToken(ctx, db.IssueAccessTokenParams{
-		RequestID: r.GetID(), TokenID: id, ClientID: r.GetClientID(), Scopes: r.GetScopes(), ExpiresAt: identity.Timestamp(expiry),
+		RequestID: r.GetID(), TokenID: id, ClientID: r.GetClientID(), Scopes: r.GetScopes(), ExpiresAt: identity.Timestamp(expiry), Resource: r.Resource,
 	})
 	if err == nil && n != 1 {
 		return "", time.Time{}, oidc.ErrInvalidGrant()
@@ -342,7 +373,7 @@ func (s *storage) CreateAccessToken(ctx context.Context, token op.TokenRequest) 
 
 func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo, id, subject, _ string) error {
 	token, err := s.q.AccessToken(ctx, id)
-	if err != nil || token.UserID != subject {
+	if err != nil || token.UserID != subject || token.Resource != "" {
 		return errors.New("invalid access token")
 	}
 	return s.SetUserinfoFromScopes(ctx, info, subject, token.ClientID, token.Scopes)
@@ -371,7 +402,11 @@ func (s *storage) SetIntrospectionFromToken(ctx context.Context, info *oidc.Intr
 	}
 	info.Subject = subject
 	info.ClientID = clientID
-	info.Audience = []string{clientID}
+	audience := clientID
+	if token.Resource != "" {
+		audience = token.Resource
+	}
+	info.Audience = []string{audience}
 	info.Scope = token.Scopes
 	return nil
 }

@@ -1,6 +1,6 @@
 # Synapse
 
-Портал научной группы. В первом сценарии администратор создаёт участников, а Synapse выполняет вход в JupyterHub по OpenID Connect.
+Synapse — портал научной группы. Администратор создаёт учётные записи и управляет доступом к проектам. Участники входят в JupyterHub через портал по OpenID Connect и видят доступные им проекты через REST и MCP.
 
 ## Локальный запуск
 
@@ -81,6 +81,34 @@ unset SYNAPSE_DEMO_ADMIN_PASSWORD
 
 При установленном Chrome можно задать `SYNAPSE_BROWSER_CHANNEL=chrome` вместо установки Chromium. Для другого имени администратора задайте `SYNAPSE_DEMO_ADMIN`.
 
+### MCP и общий доступ к проектам
+
+Стенд публикует Streamable HTTP на [`/mcp`](http://portal.localhost:8080/mcp). Клиент узнаёт адрес сервера авторизации и scope `projects:read` через [метаданные ресурса](http://portal.localhost:8080/.well-known/oauth-protected-resource/mcp). Для ручного подключения заранее зарегистрируйте точный callback клиента. В Compose есть публичный клиент `synapse-local-mcp` с callback `http://127.0.0.1:8765/callback`. Для него клиент должен сам слушать этот адрес.
+
+1. Отправьте пользователя в `/authorize` с `response_type=code`, данными регистрации, случайным `state`, PKCE S256, `scope=projects:read` и `resource=http://portal.localhost:8080/mcp`. Портал попросит подтвердить доступ к списку проектов.
+2. Проверьте `state` в callback и обменяйте код через `POST /oauth/token`, указав тот же `resource`, тот же callback и исходный `code_verifier`.
+3. Передайте access token в заголовке `Authorization: Bearer …` при вызове `list_projects`. Список совпадает с `GET /api/projects` для текущего пользователя. Отзыв членства применяется к следующему вызову, а выход из портала отзывает связанные токены.
+
+На запущенном стенде можно проверить метаданные и запрос без токена.
+
+```sh
+curl -fsS http://portal.localhost:8080/.well-known/oauth-protected-resource/mcp
+curl -sS -D - -o /dev/null -X POST http://portal.localhost:8080/mcp
+```
+
+Первый запрос возвращает идентификатор ресурса, issuer и поддерживаемый scope. Второй возвращает `401 Unauthorized` с указателем на метаданные в заголовке `WWW-Authenticate`.
+
+Для проверки всего потока запустите PostgreSQL из раздела «Сервер и PostgreSQL» и выполните команду до остановки контейнера.
+
+```sh
+SYNAPSE_TEST_DATABASE_URL='postgres://synapse:test-only@127.0.0.1:55432/synapse?sslmode=disable' \
+  go test -race ./internal/portal -run '^TestMCPProjects$' -v
+```
+
+Тест проводит двух пользователей через OAuth, проверяет согласие, привязку токена к ресурсу, scope и однократность кода. Он сравнивает результаты REST и MCP, проверяет запрет для токена Hub, отзыв членства и выход из портала. Проверки выполнены интеграционными тестами. Подключение внешнего MCP-клиента к работающему стенду ещё предстоит проверить.
+
+Регистрация MCP-клиентов статическая. Добавьте запись с `"mcp":true` в `SYNAPSE_OIDC_CLIENTS`. Этот флаг разрешает запрашивать токен для единственного ресурса `<issuer>/mcp` со scope `projects:read`. Без таких записей маршрут MCP отключён.
+
 ## Конфигурация и API
 
 | Переменная | Назначение |
@@ -91,11 +119,11 @@ unset SYNAPSE_DEMO_ADMIN_PASSWORD
 | `SYNAPSE_SESSION_TTL` | Срок сессии, по умолчанию `8h` |
 | `SYNAPSE_HUB_URL` | Ссылка на Hub |
 | `SYNAPSE_HUB_LOGOUT_URL` | Адрес выхода из Hub, опционально |
-| `SYNAPSE_OIDC_CLIENTS` | JSON-массив объектов с `id`, `redirect_uris` и опциональным `secret_env` |
+| `SYNAPSE_OIDC_CLIENTS` | JSON-массив объектов с `id`, `redirect_uris` и опциональными `secret_env`, `mcp` |
 
 Для регистрации клиента добавьте запись в массив. Для конфиденциального клиента `secret_env` указывает имя переменной с секретом. Для публичного клиента опустите `secret_env` и используйте PKCE S256. HTTPS включает `Secure` и префикс `__Host-` для cookie портала. Discovery доступен на `/.well-known/openid-configuration`, JWKS на `/keys`. Клиент Hub использует state из подписанной cookie, проверяет подпись, issuer, audience и nonce ID token и сравнивает `sub` с UserInfo.
 
-`GET /api/me` возвращает текущий профиль. `POST /api/users` принимает JSON с полями `username` и `password`, требует сессию администратора и заголовок `X-CSRF-Token` со значением скрытого поля `csrf` со страницы профиля. Разрешения проверяются в `internal/acl` по идентификатору пользователя и роли из PostgreSQL. Будущий MCP сможет использовать этот ACL после проверки собственного access token с отдельными audience и scopes.
+`GET /api/me` возвращает текущий профиль. `POST /api/users` принимает JSON с полями `username` и `password`, требует сессию администратора и заголовок `X-CSRF-Token` со значением скрытого поля `csrf` со страницы профиля. Разрешения проверяются в `internal/acl` по идентификатору пользователя и роли из PostgreSQL. MCP использует прикладной сценарий чтения списка проектов и проверяет собственную аудиторию и scope access token.
 
 ### Проекты и членство
 

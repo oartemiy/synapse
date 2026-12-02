@@ -60,16 +60,27 @@ WITH redeemed AS (
       AND s.id = r.session_id AND s.expires_at > now()
     RETURNING r.session_id
 )
-INSERT INTO oidc_access_tokens (id, session_id, client_id, scopes, expires_at)
-SELECT sqlc.arg(token_id), session_id, sqlc.arg(client_id), sqlc.arg(scopes), sqlc.arg(expires_at) FROM redeemed;
+INSERT INTO oidc_access_tokens (id, session_id, client_id, scopes, expires_at, resource)
+SELECT sqlc.arg(token_id), session_id, sqlc.arg(client_id), sqlc.arg(scopes), sqlc.arg(expires_at), sqlc.arg(resource) FROM redeemed;
 
 -- name: DeleteRequest :exec
 DELETE FROM oidc_requests WHERE id = $1;
 
+-- name: DeclineRequest :execrows
+DELETE FROM oidc_requests
+WHERE id = $1 AND browser_id = $2 AND session_id IS NULL AND expires_at > now();
+
 -- name: AccessToken :one
-SELECT s.user_id, t.scopes, t.client_id
+SELECT s.user_id, t.scopes, t.client_id, t.resource
 FROM oidc_access_tokens t JOIN sessions s ON s.id = t.session_id
 WHERE t.id = $1 AND t.expires_at > now() AND s.expires_at > now();
+
+-- name: ResourceToken :one
+SELECT s.user_id, ur.role, t.client_id, t.scopes, t.expires_at
+FROM oidc_access_tokens t
+JOIN sessions s ON s.id = t.session_id
+JOIN user_roles ur ON ur.user_id = s.user_id
+WHERE t.id = $1 AND t.resource = $2 AND t.expires_at > now() AND s.expires_at > now();
 
 -- name: RevokeToken :exec
 DELETE FROM oidc_access_tokens WHERE id = $1 AND client_id = $2;

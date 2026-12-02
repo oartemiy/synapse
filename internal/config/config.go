@@ -10,11 +10,18 @@ import (
 	"time"
 )
 
+const (
+	MCPPath           = "/mcp"
+	MCPMetadataPath   = "/.well-known/oauth-protected-resource/mcp"
+	ProjectsReadScope = "projects:read"
+)
+
 type Client struct {
 	ID           string   `json:"id"`
 	SecretEnv    string   `json:"secret_env"`
 	RedirectURIs []string `json:"redirect_uris"`
 	Secret       string   `json:"-"`
+	MCP          bool     `json:"mcp,omitempty"`
 }
 
 type Config struct {
@@ -25,6 +32,15 @@ type Config struct {
 	HubLogout  string
 	SessionTTL time.Duration
 	Clients    []Client
+}
+
+func (c Config) MCPResource() string {
+	for _, client := range c.Clients {
+		if client.MCP {
+			return c.Issuer + MCPPath
+		}
+	}
+	return ""
 }
 
 func Load() (Config, error) {

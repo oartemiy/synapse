@@ -19,6 +19,7 @@ import (
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/members"
+	"github.com/oartemiy/synapse/internal/projectmcp"
 	"github.com/oartemiy/synapse/internal/projects"
 	"github.com/oartemiy/synapse/internal/provider"
 )
@@ -53,16 +54,18 @@ func New(cfg config.Config, ids *identity.Service, memberCreator members.Creator
 	m.HandleFunc("PUT /api/projects/{project}/members/{user}", p.assignProjectPermission)
 	m.HandleFunc("DELETE /api/projects/{project}/members/{user}", p.revokeProjectPermission)
 	m.HandleFunc("GET "+provider.LoginPath, p.authorize)
+	m.HandleFunc("POST /oidc/consent", p.consent)
 	m.HandleFunc("GET /authorize", p.protocolBrowser)
 	m.HandleFunc("GET "+provider.CallbackPath, p.protocolBrowser)
 	m.HandleFunc("GET /.well-known/openid-configuration", oidc.Discover)
 	m.Handle("GET /keys", oidc)
-	m.Handle("POST /oauth/token", oidc)
+	m.HandleFunc("POST /oauth/token", oidc.Exchange)
 	m.Handle("GET /userinfo", oidc)
 	m.Handle("POST /userinfo", oidc)
 	m.Handle("POST /revoke", oidc)
 	m.Handle("POST /oauth/introspect", oidc)
 	m.Handle("GET /ready", oidc)
+	projectmcp.Register(m, cfg, oidc, projectService)
 	_, host, _ := strings.Cut(cfg.Issuer, "://")
 	csp := "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 	// Browsers also apply form-action to redirects after a form submission.
@@ -160,13 +163,15 @@ func (p *Portal) require(w http.ResponseWriter, r *http.Request) (identity.Sessi
 }
 
 type pageData struct {
-	User      identity.User
-	Admin     bool
-	CSRF      string
-	RequestID string
-	HubURL    string
-	Error     string
-	Created   string
+	User         identity.User
+	Admin        bool
+	CSRF         string
+	RequestID    string
+	HubURL       string
+	Error        string
+	Created      string
+	ClientID     string
+	ConsentProof string
 }
 
 func page(w http.ResponseWriter, status int, name string, data pageData) {
@@ -206,11 +211,11 @@ func (p *Portal) loginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Portal) protocolBrowser(w http.ResponseWriter, r *http.Request) {
-	token := p.cookie(r, "browser")
 	if r.URL.Path == "/authorize" {
-		token = p.browser(w, r)
+		p.oidc.Authorize(w, provider.WithBrowser(r, p.browser(w, r)))
+		return
 	}
-	p.oidc.ServeHTTP(w, provider.WithBrowser(r, token))
+	p.oidc.ServeHTTP(w, provider.WithBrowser(r, p.cookie(r, "browser")))
 }
 
 func (p *Portal) authorize(w http.ResponseWriter, r *http.Request) {
@@ -228,6 +233,14 @@ func (p *Portal) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if pending.AcceptsSession(session) {
+		if pending.Resource != "" {
+			if pending.Silent() {
+				p.oidc.ConsentRequired(w, r, pending)
+				return
+			}
+			renderConsent(w, pending, session, token)
+			return
+		}
 		p.complete(w, r, id, session)
 		return
 	}
@@ -264,8 +277,10 @@ func (p *Portal) login(w http.ResponseWriter, r *http.Request) {
 	browser := p.cookie(r, "browser")
 	r = provider.WithBrowser(r, browser)
 	id := r.PostForm.Get("request_id")
+	var pending *provider.AuthRequest
 	if id != "" {
-		pending, err := p.oidc.Pending(r.Context(), id)
+		var err error
+		pending, err = p.oidc.Pending(r.Context(), id)
 		if err != nil || pending.Done() || pending.Silent() {
 			slog.Info("portal login", "result", "invalid_request")
 			http.Error(w, "Authorization request unavailable", http.StatusBadRequest)
@@ -285,10 +300,14 @@ func (p *Portal) login(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("portal login", "result", "success")
 	p.setCookie(w, "session", token, int(p.cfg.SessionTTL.Seconds()))
-	if id != "" {
+	if pending != nil {
 		session, err := p.ids.Session(r.Context(), token)
 		if err != nil {
 			http.Error(w, "Service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if pending.Resource != "" {
+			renderConsent(w, pending, session, browser)
 			return
 		}
 		p.complete(w, r, id, session)

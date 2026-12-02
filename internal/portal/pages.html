@@ -43,3 +43,21 @@
 </main>
 </body>
 </html>{{end}}
+
+{{define "consent"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize client · Synapse</title></head>
+<body>
+<main>
+<h1>Authorize {{.ClientID}}</h1>
+<p>Allow this client to read the list of projects visible to {{.User.Username}}?</p>
+<form method="post" action="/oidc/consent">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="request_id" value="{{.RequestID}}">
+  <input type="hidden" name="proof" value="{{.ConsentProof}}">
+  <button name="decision" value="allow" type="submit">Allow</button>
+  <button name="decision" value="deny" type="submit">Deny</button>
+</form>
+</main>
+</body>
+</html>{{end}}

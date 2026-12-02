@@ -25,7 +25,8 @@ services:
       SYNAPSE_HUB_URL: http://hub.localhost:8000/hub/home
       SYNAPSE_HUB_LOGOUT_URL: http://hub.localhost:8000/hub/logout
       SYNAPSE_OIDC_CLIENTS: >-
-        [{"id":"jupyterhub","secret_env":"JUPYTERHUB_CLIENT_SECRET","redirect_uris":["http://hub.localhost:8000/hub/oauth_callback"]}]
+        [{"id":"jupyterhub","secret_env":"JUPYTERHUB_CLIENT_SECRET","redirect_uris":["http://hub.localhost:8000/hub/oauth_callback"]},
+         {"id":"synapse-local-mcp","mcp":true,"redirect_uris":["http://127.0.0.1:8765/callback"]}]
       JUPYTERHUB_CLIENT_SECRET: "${JUPYTERHUB_CLIENT_SECRET:?set JUPYTERHUB_CLIENT_SECRET}"
     ports:
       - "127.0.0.1:8080:8080"

@@ -14,6 +14,7 @@ type OidcAccessToken struct {
 	ClientID  string
 	Scopes    []string
 	ExpiresAt pgtype.Timestamptz
+	Resource  string
 }
 
 type OidcKey struct {
