@@ -5,6 +5,7 @@ type ProjectAction string
 const (
 	CreateProject           ProjectAction = "project:create"
 	ReadProject             ProjectAction = "project:read"
+	InviteProjectMember     ProjectAction = "project:invite"
 	AssignProjectPermission ProjectAction = "project:permission:assign"
 	RevokeProjectPermission ProjectAction = "project:permission:revoke"
 )
@@ -28,6 +29,8 @@ func AllowedProject(actor Principal, action ProjectAction, access ProjectAccess)
 		return true
 	case ReadProject:
 		return actor.ID == access.OwnerID || access.Permission == ProjectRead
+	case InviteProjectMember:
+		return actor.ID == access.OwnerID
 	case AssignProjectPermission:
 		return actor.Role == Admin && actor.ID != access.TargetUserID
 	case RevokeProjectPermission:

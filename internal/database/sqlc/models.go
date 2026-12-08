@@ -41,6 +41,13 @@ type Project struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type ProjectInvitation struct {
+	ID        string
+	ProjectID string
+	InviteeID string
+	CreatedAt pgtype.Timestamptz
+}
+
 type ProjectMembership struct {
 	ProjectID  string
 	UserID     string

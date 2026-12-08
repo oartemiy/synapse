@@ -100,7 +100,8 @@ func TestMCPProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AssignPermission(t.Context(), adminAccount.Principal(), shared.ID, readerAccount.ID, acl.ProjectRead); err != nil {
+	invitation, err := service.Invite(t.Context(), ownerAccount.Principal(), shared.ID, readerAccount.Username)
+	if err != nil {
 		t.Fatal(err)
 	}
 	protocol, err := provider.New(t.Context(), pool, cfg)
@@ -292,6 +293,10 @@ func TestMCPProjects(t *testing.T) {
 		}
 	}
 	assertList(owner, ownerToken, private.ID, shared.ID)
+	assertList(reader, readerToken)
+	if _, err := service.AcceptInvitation(t.Context(), readerAccount.Principal(), invitation.ID); err != nil {
+		t.Fatal(err)
+	}
 	assertList(reader, readerToken, shared.ID)
 	if err := service.RevokePermission(t.Context(), adminAccount.Principal(), shared.ID, readerAccount.ID); err != nil {
 		t.Fatal(err)

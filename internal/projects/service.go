@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/oartemiy/synapse/internal/acl"
 	db "github.com/oartemiy/synapse/internal/database/sqlc"
@@ -28,11 +29,12 @@ type Project struct {
 }
 
 type Service struct {
+	pool    *pgxpool.Pool
 	queries *db.Queries
 }
 
-func New(database db.DBTX) *Service {
-	return &Service{queries: db.New(database)}
+func New(pool *pgxpool.Pool) *Service {
+	return &Service{pool: pool, queries: db.New(pool)}
 }
 
 func fromRow(row db.Project) Project {
@@ -95,7 +97,7 @@ func (s *Service) AssignPermission(ctx context.Context, actor acl.Principal, pro
 	if permission != acl.ProjectRead || strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	count, err := s.queries.SetProjectPermission(ctx, db.SetProjectPermissionParams{
+	count, err := s.queries.UpdateProjectPermission(ctx, db.UpdateProjectPermissionParams{
 		ProjectID: projectID, UserID: userID, Permission: string(permission),
 	})
 	if err == nil && count == 0 {
@@ -111,5 +113,16 @@ func (s *Service) RevokePermission(ctx context.Context, actor acl.Principal, pro
 	if strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	return s.queries.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{ProjectID: projectID, UserID: userID})
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.queries.WithTx(tx)
+		if _, err := q.LockProject(ctx, projectID); errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if err := q.DeleteProjectInvitation(ctx, db.DeleteProjectInvitationParams{ProjectID: projectID, InviteeID: userID}); err != nil {
+			return err
+		}
+		return q.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{ProjectID: projectID, UserID: userID})
+	})
 }

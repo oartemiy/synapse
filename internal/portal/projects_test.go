@@ -36,7 +36,8 @@ func TestProjectAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := portal.New(cfg, ids, members.NewCreator(ids), projects.New(pool), protocol)
+	service := projects.New(pool)
+	handler := portal.New(cfg, ids, members.NewCreator(ids), service, protocol)
 	anonymous, owner, reader, admin := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
 	owner.login(t, ownerAccount.Username)
 	reader.login(t, readerAccount.Username)
@@ -107,7 +108,15 @@ func TestProjectAccess(t *testing.T) {
 	mutate(admin, http.MethodPut, memberPath, `{"permission":"admin"}`, http.StatusBadRequest)
 	status(t, admin.request(http.MethodPut, memberPath, "application/json", read, nil), http.StatusForbidden)
 
-	mutate(admin, http.MethodPut, memberPath, read, http.StatusNoContent)
+	mutate(admin, http.MethodPut, memberPath, read, http.StatusNotFound)
+	invitation, err := service.Invite(t.Context(), ownerAccount.Principal(), project.ID, readerAccount.Username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate(admin, http.MethodPut, memberPath, read, http.StatusNotFound)
+	if _, err := service.AcceptInvitation(t.Context(), readerAccount.Principal(), invitation.ID); err != nil {
+		t.Fatal(err)
+	}
 	mutate(admin, http.MethodPut, memberPath, read, http.StatusNoContent)
 	get(admin, path, http.StatusNotFound)
 	get(reader, path, http.StatusOK)

@@ -44,13 +44,24 @@ func New(cfg config.Config, ids *identity.Service, memberCreator members.Creator
 	m.HandleFunc("GET /{$}", p.home)
 	m.HandleFunc("GET /login", p.loginPage)
 	m.HandleFunc("POST /login", p.login)
+	m.HandleFunc("GET /register", p.registrationPage)
+	m.HandleFunc("POST /register", p.registerForm)
+	m.HandleFunc("POST /api/register", p.registerAPI)
 	m.HandleFunc("POST /logout", p.logout)
 	m.HandleFunc("POST /users", p.createUserForm)
+	m.HandleFunc("GET /projects", p.projectsPage)
+	m.HandleFunc("POST /projects", p.createProjectForm)
+	m.HandleFunc("GET /projects/{project}", p.projectPage)
+	m.HandleFunc("POST /projects/{project}/invitations", p.inviteForm)
+	m.HandleFunc("POST /project-invitations/{invitation}/accept", p.acceptInvitationForm)
 	m.HandleFunc("GET /api/me", p.me)
 	m.HandleFunc("POST /api/users", p.createUserAPI)
 	m.HandleFunc("GET /api/projects", p.listProjects)
 	m.HandleFunc("POST /api/projects", p.createProject)
 	m.HandleFunc("GET /api/projects/{project}", p.getProject)
+	m.HandleFunc("POST /api/projects/{project}/invitations", p.inviteAPI)
+	m.HandleFunc("GET /api/project-invitations", p.listInvitationsAPI)
+	m.HandleFunc("POST /api/project-invitations/{invitation}/accept", p.acceptInvitationAPI)
 	m.HandleFunc("PUT /api/projects/{project}/members/{user}", p.assignProjectPermission)
 	m.HandleFunc("DELETE /api/projects/{project}/members/{user}", p.revokeProjectPermission)
 	m.HandleFunc("GET "+provider.LoginPath, p.authorize)
@@ -172,6 +183,11 @@ type pageData struct {
 	Created      string
 	ClientID     string
 	ConsentProof string
+	Projects     []projects.Project
+	Project      projects.Project
+	Invitations  []projects.Invitation
+	CanInvite    bool
+	Invited      bool
 }
 
 func page(w http.ResponseWriter, status int, name string, data pageData) {

@@ -12,6 +12,7 @@
   <p><label>Password <input type="password" name="password" autocomplete="current-password" required></label></p>
   <button type="submit">Sign in</button>
 </form>
+<p><a href="/register">Create an account</a></p>
 </main>
 </body>
 </html>{{end}}
@@ -22,6 +23,7 @@
 <main>
 <h1>{{.User.Username}}</h1>
 <dl><dt>Role</dt><dd>{{.User.Role}}</dd><dt>Account ID</dt><dd><code>{{.User.ID}}</code></dd></dl>
+<p><a href="/projects">Projects</a></p>
 <p><a href="{{.HubURL}}">Open JupyterHub</a></p>
 <form method="post" action="/logout">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -58,6 +60,79 @@
   <button name="decision" value="allow" type="submit">Allow</button>
   <button name="decision" value="deny" type="submit">Deny</button>
 </form>
+</main>
+</body>
+</html>{{end}}
+
+{{define "register"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create an account · Synapse</title></head>
+<body>
+<main>
+<h1>Create an account</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/register">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <p><label>Username <input name="username" autocomplete="username" pattern="[a-z][a-z0-9_]{2,31}" required></label></p>
+  <p><label>Password <input type="password" name="password" autocomplete="new-password" minlength="12" required></label></p>
+  <button type="submit">Create account</button>
+</form>
+<p><a href="/login">Sign in</a></p>
+</main>
+</body>
+</html>{{end}}
+
+{{define "projects"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Projects · Synapse</title></head>
+<body>
+<main>
+<p><a href="/">Profile</a></p>
+<h1>Projects</h1>
+<form method="post" action="/projects">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Project name <input name="name" maxlength="120" required></label>
+  <button type="submit">Create project</button>
+</form>
+{{if .Projects}}
+<ul>
+  {{range .Projects}}<li><a href="/projects/{{.ID}}">{{.Name}}</a></li>{{end}}
+</ul>
+{{else}}<p>No projects yet.</p>{{end}}
+<section>
+<h2>Invitations</h2>
+{{if .Invitations}}
+<ul>
+  {{range .Invitations}}
+  <li>
+    <form method="post" action="/project-invitations/{{.ID}}/accept">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit">Accept invitation to {{.ProjectName}}</button>
+    </form>
+  </li>
+  {{end}}
+</ul>
+{{else}}<p>No pending invitations.</p>{{end}}
+</section>
+</main>
+</body>
+</html>{{end}}
+
+{{define "project"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Project.Name}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects">Projects</a></p>
+<h1>{{.Project.Name}}</h1>
+{{if .CanInvite}}
+{{if .Invited}}<p role="status">Invitation sent.</p>{{end}}
+<form method="post" action="/projects/{{.Project.ID}}/invitations">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Invitee username <input name="username" pattern="[a-z][a-z0-9_]{2,31}" required></label>
+  <button type="submit">Send invitation</button>
+</form>
+{{end}}
 </main>
 </body>
 </html>{{end}}

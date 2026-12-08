@@ -122,23 +122,36 @@ func (q *Queries) ListProjectRelationships(ctx context.Context, userID string) (
 	return items, nil
 }
 
-const setProjectPermission = `-- name: SetProjectPermission :execrows
-INSERT INTO project_memberships (project_id, user_id, permission)
-SELECT p.id, u.id, $1
-FROM projects p
-CROSS JOIN users u
-WHERE p.id = $2 AND u.id = $3
-ON CONFLICT (project_id, user_id) DO UPDATE SET permission = EXCLUDED.permission
+const lockProject = `-- name: LockProject :one
+SELECT id, name, owner_id, created_at FROM projects WHERE id = $1 FOR NO KEY UPDATE
 `
 
-type SetProjectPermissionParams struct {
+func (q *Queries) LockProject(ctx context.Context, id string) (Project, error) {
+	row := q.db.QueryRow(ctx, lockProject, id)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.OwnerID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const updateProjectPermission = `-- name: UpdateProjectPermission :execrows
+UPDATE project_memberships
+SET permission = $1
+WHERE project_id = $2 AND user_id = $3
+`
+
+type UpdateProjectPermissionParams struct {
 	Permission string
 	ProjectID  string
 	UserID     string
 }
 
-func (q *Queries) SetProjectPermission(ctx context.Context, arg SetProjectPermissionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setProjectPermission, arg.Permission, arg.ProjectID, arg.UserID)
+func (q *Queries) UpdateProjectPermission(ctx context.Context, arg UpdateProjectPermissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateProjectPermission, arg.Permission, arg.ProjectID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}

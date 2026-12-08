@@ -66,8 +66,14 @@ func Digest(value string) string {
 
 func Timestamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 
+func ValidUsername(username string) bool { return usernamePattern.MatchString(username) }
+
+func (s *Service) Register(ctx context.Context, username, password string) (User, error) {
+	return s.Create(ctx, username, password, acl.Member)
+}
+
 func (s *Service) Create(ctx context.Context, username, password string, role acl.Role) (User, error) {
-	if !usernamePattern.MatchString(username) || len(password) < 12 || len(password) > 128 ||
+	if !ValidUsername(username) || len(password) < 12 || len(password) > 128 ||
 		(role != acl.Admin && role != acl.Member) {
 		return User{}, ErrInput
 	}

@@ -21,13 +21,13 @@ FROM projects p
 LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = sqlc.arg(user_id)
 WHERE p.id = sqlc.arg(project_id);
 
--- name: SetProjectPermission :execrows
-INSERT INTO project_memberships (project_id, user_id, permission)
-SELECT p.id, u.id, sqlc.arg(permission)
-FROM projects p
-CROSS JOIN users u
-WHERE p.id = sqlc.arg(project_id) AND u.id = sqlc.arg(user_id)
-ON CONFLICT (project_id, user_id) DO UPDATE SET permission = EXCLUDED.permission;
+-- name: UpdateProjectPermission :execrows
+UPDATE project_memberships
+SET permission = sqlc.arg(permission)
+WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id);
+
+-- name: LockProject :one
+SELECT * FROM projects WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: DeleteProjectMembership :exec
 DELETE FROM project_memberships

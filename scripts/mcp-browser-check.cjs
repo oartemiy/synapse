@@ -153,7 +153,8 @@ async function run() {
       const shared = await rest(ownerPage, 'POST', '/api/projects', 201, { name: 'Shared ' + suffix });
       const privateProject = await rest(ownerPage, 'POST', '/api/projects', 201, { name: 'Private ' + suffix });
       const membership = '/api/projects/' + shared.id + '/members/' + accounts[1].id;
-      await rest(adminPage, 'PUT', membership, 204, { permission: 'read' });
+      const invitation = await rest(ownerPage, 'POST', '/api/projects/' + shared.id + '/invitations',
+        201, { username: names[1] });
 
       const ownerToken = await authorize(ownerPage, names[0], discovery);
       const readerToken = await authorize(readerPage, names[1], discovery);
@@ -167,6 +168,8 @@ async function run() {
         assert.ok(listed.tools.some(tool => tool.name === 'list_projects'));
       }
       await assertProjects(ownerPage, ownerToken, [shared.id, privateProject.id]);
+      await assertProjects(readerPage, readerToken, []);
+      await rest(readerPage, 'POST', '/api/project-invitations/' + invitation.id + '/accept', 204);
       await assertProjects(readerPage, readerToken, [shared.id]);
       console.log('OK browser OAuth and independent MCP client returned the same projects as REST for both users');
 

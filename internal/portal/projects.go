@@ -94,6 +94,8 @@ func projectError(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, projects.ErrNotFound):
 		http.Error(w, "Not found", http.StatusNotFound)
+	case errors.Is(err, projects.ErrInvitationConflict):
+		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		http.Error(w, "Service unavailable", http.StatusServiceUnavailable)
 	}
