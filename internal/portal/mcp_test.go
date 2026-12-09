@@ -304,8 +304,8 @@ func TestMCPProjects(t *testing.T) {
 	assertList(reader, readerToken)
 	if _, err := pool.Exec(t.Context(), `
 		UPDATE oidc_access_tokens t SET scopes = '{}'
-		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE t.session_id = s.id AND u.subject = $1 AND t.resource = $2`,
+		FROM sessions s
+		WHERE t.session_id = s.id AND s.user_id = $1::text::uuid AND t.resource = $2`,
 		readerAccount.ID, mcpResource); err != nil {
 		t.Fatal(err)
 	}

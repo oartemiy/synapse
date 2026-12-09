@@ -30,7 +30,7 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 		if err != nil {
 			return err
 		}
-		if !acl.AllowedProject(actor, acl.InviteProjectMember, acl.ProjectAccess{OwnerID: project.OwnerSubject}) {
+		if !acl.AllowedProject(actor, acl.InviteProjectMember, acl.ProjectAccess{OwnerID: project.OwnerID}) {
 			return ErrNotFound
 		}
 		if !identity.ValidUsername(username) {

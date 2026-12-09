@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/oartemiy/synapse/internal/config"
+	"github.com/oartemiy/synapse/internal/database"
 	db "github.com/oartemiy/synapse/internal/database/sqlc"
 )
 
@@ -36,8 +37,8 @@ func (r *postgresRepository) StoreKeys(ctx context.Context, keys KeyMaterial) er
 }
 
 func (r *postgresRepository) UsernameBySubject(ctx context.Context, subject string) (string, error) {
-	user, err := r.queries.UserBySubject(ctx, subject)
-	return user.Username, lookupError(err)
+	username, err := r.queries.UsernameByID(ctx, database.ParseUserID(subject))
+	return username, lookupError(err)
 }
 
 func (r *postgresRepository) Purge(ctx context.Context) error {

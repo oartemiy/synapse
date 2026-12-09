@@ -10,7 +10,7 @@ import (
 var ErrUserNotFound = errors.New("user not found")
 
 type Credentials struct {
-	UserID       int32
+	UserID       string
 	PasswordHash string
 }
 

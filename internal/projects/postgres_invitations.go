@@ -6,11 +6,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/oartemiy/synapse/internal/database"
 	db "github.com/oartemiy/synapse/internal/database/sqlc"
 )
 
-func (r *postgresRepository) ListInvitations(ctx context.Context, subject string) ([]Invitation, error) {
-	rows, err := r.queries.ListProjectInvitations(ctx, subject)
+func (r *postgresRepository) ListInvitations(ctx context.Context, userID string) ([]Invitation, error) {
+	rows, err := r.queries.ListProjectInvitations(ctx, database.ParseUserID(userID))
 	if err != nil {
 		return nil, err
 	}
@@ -21,14 +22,14 @@ func (r *postgresRepository) ListInvitations(ctx context.Context, subject string
 	return invitations, nil
 }
 
-func (tx *postgresTransaction) FindInviteeID(ctx context.Context, username string) (int32, error) {
+func (tx *postgresTransaction) FindInviteeID(ctx context.Context, username string) (string, error) {
 	id, err := tx.queries.ProjectInviteeID(ctx, username)
-	return id, lookupError(err)
+	return database.FormatUserID(id), lookupError(err)
 }
 
-func (tx *postgresTransaction) CreateInvitation(ctx context.Context, id, projectID string, inviteeID int32) (string, error) {
+func (tx *postgresTransaction) CreateInvitation(ctx context.Context, id, projectID, inviteeID string) (string, error) {
 	invitationID, err := tx.queries.CreateProjectInvitation(ctx, db.CreateProjectInvitationParams{
-		ID: id, ProjectID: projectID, InviteeID: inviteeID,
+		ID: id, ProjectID: projectID, InviteeID: database.ParseUserID(inviteeID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrInvitationConflict
@@ -36,16 +37,16 @@ func (tx *postgresTransaction) CreateInvitation(ctx context.Context, id, project
 	return invitationID, err
 }
 
-func (tx *postgresTransaction) LockProjectForInvitation(ctx context.Context, invitationID, subject string) error {
-	_, err := tx.queries.LockProjectForInvitation(ctx, db.LockProjectForInvitationParams{ID: invitationID, Subject: subject})
+func (tx *postgresTransaction) LockProjectForInvitation(ctx context.Context, invitationID, userID string) error {
+	_, err := tx.queries.LockProjectForInvitation(ctx, db.LockProjectForInvitationParams{ID: invitationID, InviteeID: database.ParseUserID(userID)})
 	return lookupError(err)
 }
 
-func (tx *postgresTransaction) AcceptInvitation(ctx context.Context, invitationID, subject string) (string, error) {
-	projectID, err := tx.queries.AcceptProjectInvitation(ctx, db.AcceptProjectInvitationParams{ID: invitationID, Subject: subject})
+func (tx *postgresTransaction) AcceptInvitation(ctx context.Context, invitationID, userID string) (string, error) {
+	projectID, err := tx.queries.AcceptProjectInvitation(ctx, db.AcceptProjectInvitationParams{ID: invitationID, InviteeID: database.ParseUserID(userID)})
 	return projectID, lookupError(err)
 }
 
-func (tx *postgresTransaction) DeleteInvitation(ctx context.Context, projectID, subject string) error {
-	return tx.queries.DeleteProjectInvitation(ctx, db.DeleteProjectInvitationParams{ProjectID: projectID, Subject: subject})
+func (tx *postgresTransaction) DeleteInvitation(ctx context.Context, projectID, userID string) error {
+	return tx.queries.DeleteProjectInvitation(ctx, db.DeleteProjectInvitationParams{ProjectID: projectID, InviteeID: database.ParseUserID(userID)})
 }

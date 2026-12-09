@@ -48,14 +48,14 @@ func TestUserIdentitySchema(t *testing.T) {
 	}
 	assertGeneratedIdentity := func() {
 		t.Helper()
-		var id int32
-		var subject string
+		var id string
+		var version int
 		if err := conn.QueryRowContext(ctx, `INSERT INTO users (username, password_hash)
-			VALUES ('new_member', 'hash') RETURNING id, subject`).Scan(&id, &subject); err != nil {
+			VALUES ('new_member', 'hash') RETURNING id::text, uuid_extract_version(id)`).Scan(&id, &version); err != nil {
 			t.Fatal(err)
 		}
-		if id != 1 || !regexp.MustCompile(`^[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$`).MatchString(subject) {
-			t.Fatalf("invalid generated identity: %d, %q", id, subject)
+		if version != 7 || !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(id) {
+			t.Fatalf("invalid generated identity: %q (UUID version %d)", id, version)
 		}
 	}
 

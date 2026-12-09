@@ -11,7 +11,7 @@ INSERT INTO project_invitations(id, project_id, invitee_id)
 SELECT
     sqlc.arg(id)::text,
     sqlc.arg(project_id)::text,
-    sqlc.arg(invitee_id)::integer
+    sqlc.arg(invitee_id)::uuid
 WHERE
     NOT EXISTS (
         SELECT
@@ -36,7 +36,7 @@ FROM
     project_invitations i
     JOIN projects p ON p.id = i.project_id
 WHERE
-    i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $1)
+    i.invitee_id = $1
 ORDER BY
     i.created_at DESC,
     i.id;
@@ -49,7 +49,7 @@ FROM
     JOIN project_invitations i ON i.project_id = p.id
 WHERE
     i.id = sqlc.arg(id)
-    AND i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = sqlc.arg(subject))
+    AND i.invitee_id = sqlc.arg(invitee_id)
 FOR NO KEY UPDATE
     OF p;
 
@@ -57,7 +57,7 @@ FOR NO KEY UPDATE
 WITH consumed AS (
     DELETE FROM project_invitations i
     WHERE i.id = sqlc.arg(id)
-        AND i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = sqlc.arg(subject))
+        AND i.invitee_id = sqlc.arg(invitee_id)
     RETURNING
         project_id,
         invitee_id)
@@ -74,4 +74,4 @@ RETURNING
 -- name: DeleteProjectInvitation :exec
 DELETE FROM project_invitations
 WHERE project_invitations.project_id = $1
-    AND project_invitations.invitee_id = (SELECT u.id FROM users u WHERE u.subject = sqlc.arg(subject));
+    AND project_invitations.invitee_id = sqlc.arg(invitee_id);

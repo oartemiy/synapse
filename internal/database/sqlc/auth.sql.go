@@ -13,14 +13,13 @@ import (
 
 const accessToken = `-- name: AccessToken :one
 SELECT
-  u.subject,
+  s.user_id,
   t.scopes,
   t.client_id,
   t.resource
 FROM
   oidc_access_tokens t
   JOIN sessions s ON s.id = t.session_id
-  JOIN users u ON u.id = s.user_id
 WHERE
   t.id = $1
   AND t.expires_at > now()
@@ -28,7 +27,7 @@ WHERE
 `
 
 type AccessTokenRow struct {
-	Subject  string
+	UserID   pgtype.UUID
 	Scopes   []string
 	ClientID string
 	Resource string
@@ -38,7 +37,7 @@ func (q *Queries) AccessToken(ctx context.Context, id string) (AccessTokenRow, e
 	row := q.db.QueryRow(ctx, accessToken, id)
 	var i AccessTokenRow
 	err := row.Scan(
-		&i.Subject,
+		&i.UserID,
 		&i.Scopes,
 		&i.ClientID,
 		&i.Resource,
@@ -103,7 +102,7 @@ WITH new_user AS (
 INSERT INTO users(username, password_hash)
     VALUES ($1, $2)
   RETURNING
-    id, subject, username
+    id, username
 ), assignment AS (
 INSERT INTO user_roles(user_id, role)
   SELECT
@@ -115,7 +114,7 @@ INSERT INTO user_roles(user_id, role)
     user_id, role
 )
 SELECT
-  new_user.subject,
+  new_user.id,
   new_user.username,
   assignment.role
 FROM
@@ -130,7 +129,7 @@ type CreateUserParams struct {
 }
 
 type CreateUserRow struct {
-	Subject  string
+	ID       pgtype.UUID
 	Username string
 	Role     string
 }
@@ -138,7 +137,7 @@ type CreateUserRow struct {
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error) {
 	row := q.db.QueryRow(ctx, createUser, arg.Username, arg.PasswordHash, arg.Role)
 	var i CreateUserRow
-	err := row.Scan(&i.Subject, &i.Username, &i.Role)
+	err := row.Scan(&i.ID, &i.Username, &i.Role)
 	return i, err
 }
 
@@ -153,7 +152,7 @@ WHERE
 `
 
 type CredentialsRow struct {
-	ID           int32
+	ID           pgtype.UUID
 	PasswordHash string
 }
 
@@ -315,12 +314,11 @@ SELECT
   r.id,
   r.browser_id,
   r.request,
-  u.subject,
+  s.user_id,
   s.authenticated_at
 FROM
   oidc_requests r
   JOIN sessions s ON s.id = r.session_id
-  JOIN users u ON u.id = s.user_id
 WHERE
   r.code_hash = $1
   AND r.code_expires_at > now()
@@ -333,7 +331,7 @@ type RequestByCodeRow struct {
 	ID              string
 	BrowserID       string
 	Request         []byte
-	Subject         string
+	UserID          pgtype.UUID
 	AuthenticatedAt pgtype.Timestamptz
 }
 
@@ -344,7 +342,7 @@ func (q *Queries) RequestByCode(ctx context.Context, codeHash pgtype.Text) (Requ
 		&i.ID,
 		&i.BrowserID,
 		&i.Request,
-		&i.Subject,
+		&i.UserID,
 		&i.AuthenticatedAt,
 	)
 	return i, err
@@ -355,13 +353,12 @@ SELECT
   r.id,
   r.browser_id,
   r.request,
-  COALESCE(u.subject, '')::text AS subject,
+  s.user_id,
   s.authenticated_at
 FROM
   oidc_requests r
   LEFT JOIN sessions s ON r.session_id = s.id
     AND s.expires_at > now()
-  LEFT JOIN users u ON u.id = s.user_id
 WHERE
   r.id = $1
   AND r.expires_at > now()
@@ -371,7 +368,7 @@ type RequestByIDRow struct {
 	ID              string
 	BrowserID       string
 	Request         []byte
-	Subject         string
+	UserID          pgtype.UUID
 	AuthenticatedAt pgtype.Timestamptz
 }
 
@@ -382,7 +379,7 @@ func (q *Queries) RequestByID(ctx context.Context, id string) (RequestByIDRow, e
 		&i.ID,
 		&i.BrowserID,
 		&i.Request,
-		&i.Subject,
+		&i.UserID,
 		&i.AuthenticatedAt,
 	)
 	return i, err
@@ -390,7 +387,7 @@ func (q *Queries) RequestByID(ctx context.Context, id string) (RequestByIDRow, e
 
 const resourceToken = `-- name: ResourceToken :one
 SELECT
-  u.subject,
+  s.user_id,
   ur.role,
   t.client_id,
   t.scopes,
@@ -398,7 +395,6 @@ SELECT
 FROM
   oidc_access_tokens t
   JOIN sessions s ON s.id = t.session_id
-  JOIN users u ON u.id = s.user_id
   JOIN user_roles ur ON ur.user_id = s.user_id
 WHERE
   t.id = $1
@@ -413,7 +409,7 @@ type ResourceTokenParams struct {
 }
 
 type ResourceTokenRow struct {
-	Subject   string
+	UserID    pgtype.UUID
 	Role      string
 	ClientID  string
 	Scopes    []string
@@ -424,7 +420,7 @@ func (q *Queries) ResourceToken(ctx context.Context, arg ResourceTokenParams) (R
 	row := q.db.QueryRow(ctx, resourceToken, arg.ID, arg.Resource)
 	var i ResourceTokenRow
 	err := row.Scan(
-		&i.Subject,
+		&i.UserID,
 		&i.Role,
 		&i.ClientID,
 		&i.Scopes,
@@ -479,7 +475,7 @@ func (q *Queries) SaveCode(ctx context.Context, arg SaveCodeParams) (int64, erro
 
 const session = `-- name: Session :one
 SELECT
-  users.subject,
+  users.id AS user_id,
   users.username,
   user_roles.role,
   sessions.authenticated_at
@@ -493,7 +489,7 @@ WHERE
 `
 
 type SessionRow struct {
-	Subject         string
+	UserID          pgtype.UUID
 	Username        string
 	Role            string
 	AuthenticatedAt pgtype.Timestamptz
@@ -503,7 +499,7 @@ func (q *Queries) Session(ctx context.Context, id string) (SessionRow, error) {
 	row := q.db.QueryRow(ctx, session, id)
 	var i SessionRow
 	err := row.Scan(
-		&i.Subject,
+		&i.UserID,
 		&i.Username,
 		&i.Role,
 		&i.AuthenticatedAt,
@@ -518,7 +514,7 @@ INSERT INTO sessions(id, user_id, expires_at)
 
 type StartSessionParams struct {
 	ID        string
-	UserID    int32
+	UserID    pgtype.UUID
 	ExpiresAt pgtype.Timestamptz
 }
 
@@ -544,27 +540,19 @@ func (q *Queries) StoreKeys(ctx context.Context, arg StoreKeysParams) error {
 	return err
 }
 
-const userBySubject = `-- name: UserBySubject :one
+const usernameByID = `-- name: UsernameByID :one
 SELECT
-  users.subject,
-  users.username,
-  user_roles.role
+  users.username
 FROM
   users
   JOIN user_roles ON user_roles.user_id = users.id
 WHERE
-  users.subject = $1
+  users.id = $1
 `
 
-type UserBySubjectRow struct {
-	Subject  string
-	Username string
-	Role     string
-}
-
-func (q *Queries) UserBySubject(ctx context.Context, subject string) (UserBySubjectRow, error) {
-	row := q.db.QueryRow(ctx, userBySubject, subject)
-	var i UserBySubjectRow
-	err := row.Scan(&i.Subject, &i.Username, &i.Role)
-	return i, err
+func (q *Queries) UsernameByID(ctx context.Context, id pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, usernameByID, id)
+	var username string
+	err := row.Scan(&username)
+	return username, err
 }

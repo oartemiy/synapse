@@ -7,13 +7,15 @@ package db
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const acceptProjectInvitation = `-- name: AcceptProjectInvitation :one
 WITH consumed AS (
     DELETE FROM project_invitations i
     WHERE i.id = $1
-        AND i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $2)
+        AND i.invitee_id = $2
     RETURNING
         project_id,
         invitee_id)
@@ -29,12 +31,12 @@ RETURNING
 `
 
 type AcceptProjectInvitationParams struct {
-	ID      string
-	Subject string
+	ID        string
+	InviteeID pgtype.UUID
 }
 
 func (q *Queries) AcceptProjectInvitation(ctx context.Context, arg AcceptProjectInvitationParams) (string, error) {
-	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.ID, arg.Subject)
+	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.ID, arg.InviteeID)
 	var project_id string
 	err := row.Scan(&project_id)
 	return project_id, err
@@ -45,7 +47,7 @@ INSERT INTO project_invitations(id, project_id, invitee_id)
 SELECT
     $1::text,
     $2::text,
-    $3::integer
+    $3::uuid
 WHERE
     NOT EXISTS (
         SELECT
@@ -65,7 +67,7 @@ RETURNING
 type CreateProjectInvitationParams struct {
 	ID        string
 	ProjectID string
-	InviteeID int32
+	InviteeID pgtype.UUID
 }
 
 func (q *Queries) CreateProjectInvitation(ctx context.Context, arg CreateProjectInvitationParams) (string, error) {
@@ -78,16 +80,16 @@ func (q *Queries) CreateProjectInvitation(ctx context.Context, arg CreateProject
 const deleteProjectInvitation = `-- name: DeleteProjectInvitation :exec
 DELETE FROM project_invitations
 WHERE project_invitations.project_id = $1
-    AND project_invitations.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $2)
+    AND project_invitations.invitee_id = $2
 `
 
 type DeleteProjectInvitationParams struct {
 	ProjectID string
-	Subject   string
+	InviteeID pgtype.UUID
 }
 
 func (q *Queries) DeleteProjectInvitation(ctx context.Context, arg DeleteProjectInvitationParams) error {
-	_, err := q.db.Exec(ctx, deleteProjectInvitation, arg.ProjectID, arg.Subject)
+	_, err := q.db.Exec(ctx, deleteProjectInvitation, arg.ProjectID, arg.InviteeID)
 	return err
 }
 
@@ -100,7 +102,7 @@ FROM
     project_invitations i
     JOIN projects p ON p.id = i.project_id
 WHERE
-    i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $1)
+    i.invitee_id = $1
 ORDER BY
     i.created_at DESC,
     i.id
@@ -112,8 +114,8 @@ type ListProjectInvitationsRow struct {
 	ProjectName string
 }
 
-func (q *Queries) ListProjectInvitations(ctx context.Context, subject string) ([]ListProjectInvitationsRow, error) {
-	rows, err := q.db.Query(ctx, listProjectInvitations, subject)
+func (q *Queries) ListProjectInvitations(ctx context.Context, inviteeID pgtype.UUID) ([]ListProjectInvitationsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectInvitations, inviteeID)
 	if err != nil {
 		return nil, err
 	}
@@ -140,18 +142,18 @@ FROM
     JOIN project_invitations i ON i.project_id = p.id
 WHERE
     i.id = $1
-    AND i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $2)
+    AND i.invitee_id = $2
 FOR NO KEY UPDATE
     OF p
 `
 
 type LockProjectForInvitationParams struct {
-	ID      string
-	Subject string
+	ID        string
+	InviteeID pgtype.UUID
 }
 
 func (q *Queries) LockProjectForInvitation(ctx context.Context, arg LockProjectForInvitationParams) (string, error) {
-	row := q.db.QueryRow(ctx, lockProjectForInvitation, arg.ID, arg.Subject)
+	row := q.db.QueryRow(ctx, lockProjectForInvitation, arg.ID, arg.InviteeID)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -166,9 +168,9 @@ WHERE
     username = $1
 `
 
-func (q *Queries) ProjectInviteeID(ctx context.Context, username string) (int32, error) {
+func (q *Queries) ProjectInviteeID(ctx context.Context, username string) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, projectInviteeID, username)
-	var id int32
+	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
 }

@@ -71,9 +71,9 @@ func (s *Service) Get(ctx context.Context, actor acl.Principal, id string) (Proj
 	return row.Project, nil
 }
 
-func canRead(actor acl.Principal, ownerSubject string, permission acl.ProjectPermission) bool {
+func canRead(actor acl.Principal, ownerID string, permission acl.ProjectPermission) bool {
 	return acl.AllowedProject(actor, acl.ReadProject, acl.ProjectAccess{
-		OwnerID: ownerSubject, Permission: permission,
+		OwnerID: ownerID, Permission: permission,
 	})
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/database"
 	db "github.com/oartemiy/synapse/internal/database/sqlc"
 )
 
@@ -35,42 +36,42 @@ func (r *postgresRepository) WithinTransaction(ctx context.Context, run func(Pro
 	})
 }
 
-func fromRow(row db.Project, ownerSubject string) Project {
-	return Project{ID: row.ID, Name: row.Name, OwnerID: ownerSubject, CreatedAt: row.CreatedAt.Time}
+func fromRow(row db.Project) Project {
+	return Project{ID: row.ID, Name: row.Name, OwnerID: database.FormatUserID(row.OwnerID), CreatedAt: row.CreatedAt.Time}
 }
 
-func (r *postgresRepository) Create(ctx context.Context, id, name, ownerSubject string) (Project, error) {
-	row, err := r.queries.CreateProject(ctx, db.CreateProjectParams{ID: id, Name: name, OwnerSubject: ownerSubject})
-	return fromRow(row, ownerSubject), err
+func (r *postgresRepository) Create(ctx context.Context, id, name, ownerID string) (Project, error) {
+	row, err := r.queries.CreateProject(ctx, db.CreateProjectParams{ID: id, Name: name, OwnerID: database.ParseUserID(ownerID)})
+	return fromRow(row), err
 }
 
-func (r *postgresRepository) ListRelationships(ctx context.Context, subject string) ([]ProjectRelationship, error) {
-	rows, err := r.queries.ListProjectRelationships(ctx, subject)
+func (r *postgresRepository) ListRelationships(ctx context.Context, userID string) ([]ProjectRelationship, error) {
+	rows, err := r.queries.ListProjectRelationships(ctx, database.ParseUserID(userID))
 	if err != nil {
 		return nil, err
 	}
 	relationships := make([]ProjectRelationship, 0, len(rows))
 	for _, row := range rows {
 		relationships = append(relationships, ProjectRelationship{
-			Project: fromRow(row.Project, row.OwnerSubject), Permission: acl.ProjectPermission(row.Permission),
+			Project: fromRow(row.Project), Permission: acl.ProjectPermission(row.Permission),
 		})
 	}
 	return relationships, nil
 }
 
-func (r *postgresRepository) GetRelationship(ctx context.Context, projectID, subject string) (ProjectRelationship, error) {
-	row, err := r.queries.GetProjectRelationship(ctx, db.GetProjectRelationshipParams{ProjectID: projectID, Subject: subject})
+func (r *postgresRepository) GetRelationship(ctx context.Context, projectID, userID string) (ProjectRelationship, error) {
+	row, err := r.queries.GetProjectRelationship(ctx, db.GetProjectRelationshipParams{ProjectID: projectID, UserID: database.ParseUserID(userID)})
 	if err != nil {
 		return ProjectRelationship{}, lookupError(err)
 	}
 	return ProjectRelationship{
-		Project: fromRow(row.Project, row.OwnerSubject), Permission: acl.ProjectPermission(row.Permission),
+		Project: fromRow(row.Project), Permission: acl.ProjectPermission(row.Permission),
 	}, nil
 }
 
-func (r *postgresRepository) UpdatePermission(ctx context.Context, projectID, subject string, permission acl.ProjectPermission) error {
+func (r *postgresRepository) UpdatePermission(ctx context.Context, projectID, userID string, permission acl.ProjectPermission) error {
 	count, err := r.queries.UpdateProjectPermission(ctx, db.UpdateProjectPermissionParams{
-		ProjectID: projectID, Subject: subject, Permission: string(permission),
+		ProjectID: projectID, UserID: database.ParseUserID(userID), Permission: string(permission),
 	})
 	if err == nil && count == 0 {
 		return ErrNotFound
@@ -83,11 +84,11 @@ func (tx *postgresTransaction) LockProject(ctx context.Context, projectID string
 	if err != nil {
 		return LockedProject{}, lookupError(err)
 	}
-	return LockedProject{ID: row.ID, Name: row.Name, OwnerID: row.OwnerID, OwnerSubject: row.OwnerSubject}, nil
+	return LockedProject{ID: row.ID, Name: row.Name, OwnerID: database.FormatUserID(row.OwnerID)}, nil
 }
 
-func (tx *postgresTransaction) DeleteMembership(ctx context.Context, projectID, subject string) error {
-	return tx.queries.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{ProjectID: projectID, Subject: subject})
+func (tx *postgresTransaction) DeleteMembership(ctx context.Context, projectID, userID string) error {
+	return tx.queries.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{ProjectID: projectID, UserID: database.ParseUserID(userID)})
 }
 
 func lookupError(err error) error {

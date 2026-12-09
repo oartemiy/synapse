@@ -2,21 +2,19 @@
 
 -- Accounts, portal roles and sessions.
 CREATE TABLE users (
-    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    -- Use UUIDv7 for public IDs. The OIDC subject is encoded without hyphens.
-    subject text NOT NULL UNIQUE DEFAULT replace(uuidv7()::text, '-', ''),
+    id uuid PRIMARY KEY DEFAULT uuidv7(),
     username text NOT NULL UNIQUE,
     password_hash text NOT NULL
 );
 
 CREATE TABLE user_roles (
-    user_id integer PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     role text NOT NULL CHECK (role IN ('admin', 'member'))
 );
 
 CREATE TABLE sessions (
     id text PRIMARY KEY,
-    user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     authenticated_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL
 );
@@ -56,7 +54,7 @@ CREATE TABLE oidc_keys (
 CREATE TABLE projects (
     id text PRIMARY KEY,
     name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
-    owner_id integer NOT NULL REFERENCES users(id),
+    owner_id uuid NOT NULL REFERENCES users(id),
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -64,7 +62,7 @@ CREATE INDEX projects_owner_idx ON projects(owner_id);
 
 CREATE TABLE project_memberships (
     project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     permission text NOT NULL CHECK (permission IN ('read')),
     PRIMARY KEY (project_id, user_id)
 );
@@ -74,7 +72,7 @@ CREATE INDEX project_memberships_user_idx ON project_memberships(user_id, projec
 CREATE TABLE project_invitations (
     id text PRIMARY KEY,
     project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    invitee_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    invitee_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (project_id, invitee_id)
 );

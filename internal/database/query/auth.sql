@@ -3,7 +3,7 @@ WITH new_user AS (
 INSERT INTO users(username, password_hash)
     VALUES ($1, $2)
   RETURNING
-    id, subject, username
+    id, username
 ), assignment AS (
 INSERT INTO user_roles(user_id, role)
   SELECT
@@ -15,7 +15,7 @@ INSERT INTO user_roles(user_id, role)
     user_id, role
 )
 SELECT
-  new_user.subject,
+  new_user.id,
   new_user.username,
   assignment.role
 FROM
@@ -31,16 +31,14 @@ FROM
 WHERE
   username = $1;
 
--- name: UserBySubject :one
+-- name: UsernameByID :one
 SELECT
-  users.subject,
-  users.username,
-  user_roles.role
+  users.username
 FROM
   users
   JOIN user_roles ON user_roles.user_id = users.id
 WHERE
-  users.subject = $1;
+  users.id = $1;
 
 -- name: StartSession :exec
 INSERT INTO sessions(id, user_id, expires_at)
@@ -48,7 +46,7 @@ INSERT INTO sessions(id, user_id, expires_at)
 
 -- name: Session :one
 SELECT
-  users.subject,
+  users.id AS user_id,
   users.username,
   user_roles.role,
   sessions.authenticated_at
@@ -88,13 +86,12 @@ SELECT
   r.id,
   r.browser_id,
   r.request,
-  COALESCE(u.subject, '')::text AS subject,
+  s.user_id,
   s.authenticated_at
 FROM
   oidc_requests r
   LEFT JOIN sessions s ON r.session_id = s.id
     AND s.expires_at > now()
-  LEFT JOIN users u ON u.id = s.user_id
 WHERE
   r.id = $1
   AND r.expires_at > now();
@@ -132,12 +129,11 @@ SELECT
   r.id,
   r.browser_id,
   r.request,
-  u.subject,
+  s.user_id,
   s.authenticated_at
 FROM
   oidc_requests r
   JOIN sessions s ON s.id = r.session_id
-  JOIN users u ON u.id = s.user_id
 WHERE
   r.code_hash = $1
   AND r.code_expires_at > now()
@@ -186,14 +182,13 @@ WHERE id = $1
 
 -- name: AccessToken :one
 SELECT
-  u.subject,
+  s.user_id,
   t.scopes,
   t.client_id,
   t.resource
 FROM
   oidc_access_tokens t
   JOIN sessions s ON s.id = t.session_id
-  JOIN users u ON u.id = s.user_id
 WHERE
   t.id = $1
   AND t.expires_at > now()
@@ -201,7 +196,7 @@ WHERE
 
 -- name: ResourceToken :one
 SELECT
-  u.subject,
+  s.user_id,
   ur.role,
   t.client_id,
   t.scopes,
@@ -209,7 +204,6 @@ SELECT
 FROM
   oidc_access_tokens t
   JOIN sessions s ON s.id = t.session_id
-  JOIN users u ON u.id = s.user_id
   JOIN user_roles ur ON ur.user_id = s.user_id
 WHERE
   t.id = $1

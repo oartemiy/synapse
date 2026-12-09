@@ -37,38 +37,37 @@ type OidcRequest struct {
 type Project struct {
 	ID        string
 	Name      string
-	OwnerID   int32
+	OwnerID   pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
 
 type ProjectInvitation struct {
 	ID        string
 	ProjectID string
-	InviteeID int32
+	InviteeID pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
 
 type ProjectMembership struct {
 	ProjectID  string
-	UserID     int32
+	UserID     pgtype.UUID
 	Permission string
 }
 
 type Session struct {
 	ID              string
-	UserID          int32
+	UserID          pgtype.UUID
 	AuthenticatedAt pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
 }
 
 type User struct {
-	ID           int32
-	Subject      string
+	ID           pgtype.UUID
 	Username     string
 	PasswordHash string
 }
 
 type UserRole struct {
-	UserID int32
+	UserID pgtype.UUID
 	Role   string
 }
