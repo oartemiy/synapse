@@ -35,21 +35,21 @@ type OidcRequest struct {
 }
 
 type Project struct {
-	ID        string
+	ID        pgtype.UUID
 	Name      string
 	OwnerID   pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
 
 type ProjectInvitation struct {
-	ID        string
-	ProjectID string
+	ID        pgtype.UUID
+	ProjectID pgtype.UUID
 	InviteeID pgtype.UUID
 	CreatedAt pgtype.Timestamptz
 }
 
 type ProjectMembership struct {
-	ProjectID  string
+	ProjectID  pgtype.UUID
 	UserID     pgtype.UUID
 	Permission string
 }

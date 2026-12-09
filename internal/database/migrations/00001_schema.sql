@@ -52,7 +52,7 @@ CREATE TABLE oidc_keys (
 
 -- Projects, membership and pending invitations.
 CREATE TABLE projects (
-    id text PRIMARY KEY,
+    id uuid PRIMARY KEY DEFAULT uuidv7(),
     name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 120),
     owner_id uuid NOT NULL REFERENCES users(id),
     created_at timestamptz NOT NULL DEFAULT now()
@@ -61,7 +61,7 @@ CREATE TABLE projects (
 CREATE INDEX projects_owner_idx ON projects(owner_id);
 
 CREATE TABLE project_memberships (
-    project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     permission text NOT NULL CHECK (permission IN ('read')),
     PRIMARY KEY (project_id, user_id)
@@ -70,8 +70,8 @@ CREATE TABLE project_memberships (
 CREATE INDEX project_memberships_user_idx ON project_memberships(user_id, project_id);
 
 CREATE TABLE project_invitations (
-    id text PRIMARY KEY,
-    project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    id uuid PRIMARY KEY DEFAULT uuidv7(),
+    project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     invitee_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (project_id, invitee_id)

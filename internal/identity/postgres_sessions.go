@@ -29,7 +29,7 @@ func (r *postgresSessions) Rotate(ctx context.Context, previousDigest, newDigest
 			}
 		}
 		return queries.StartSession(ctx, db.StartSessionParams{
-			ID: newDigest, UserID: database.ParseUserID(userID), ExpiresAt: database.Timestamp(expiresAt),
+			ID: newDigest, UserID: database.ParseID(userID), ExpiresAt: database.Timestamp(expiresAt),
 		})
 	})
 }
@@ -43,7 +43,7 @@ func (r *postgresSessions) Find(ctx context.Context, digest string) (Session, er
 		return Session{}, err
 	}
 	return Session{
-		User: User{ID: database.FormatUserID(row.UserID), Username: row.Username, Role: acl.Role(row.Role)},
+		User: User{ID: database.FormatID(row.UserID), Username: row.Username, Role: acl.Role(row.Role)},
 		ID:   digest, AuthenticatedAt: row.AuthenticatedAt.Time,
 	}, nil
 }

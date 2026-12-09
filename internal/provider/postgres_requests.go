@@ -19,7 +19,7 @@ func (r *postgresRepository) CreateRequest(ctx context.Context, id, browserID st
 func (r *postgresRepository) RequestByID(ctx context.Context, id string) (StoredRequest, error) {
 	row, err := r.queries.RequestByID(ctx, id)
 	return StoredRequest{
-		ID: row.ID, BrowserID: row.BrowserID, Subject: database.FormatUserID(row.UserID), Payload: row.Request,
+		ID: row.ID, BrowserID: row.BrowserID, Subject: database.FormatID(row.UserID), Payload: row.Request,
 		AuthenticatedAt: row.AuthenticatedAt.Time,
 	}, lookupError(err)
 }
@@ -27,7 +27,7 @@ func (r *postgresRepository) RequestByID(ctx context.Context, id string) (Stored
 func (r *postgresRepository) RequestByCode(ctx context.Context, codeDigest string) (StoredRequest, error) {
 	row, err := r.queries.RequestByCode(ctx, pgtype.Text{String: codeDigest, Valid: true})
 	return StoredRequest{
-		ID: row.ID, BrowserID: row.BrowserID, Subject: database.FormatUserID(row.UserID), Payload: row.Request,
+		ID: row.ID, BrowserID: row.BrowserID, Subject: database.FormatID(row.UserID), Payload: row.Request,
 		AuthenticatedAt: row.AuthenticatedAt.Time,
 	}, lookupError(err)
 }

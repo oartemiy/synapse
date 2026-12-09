@@ -2,7 +2,6 @@ package projects
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"strings"
 	"time"
@@ -40,7 +39,7 @@ func (s *Service) Create(ctx context.Context, actor acl.Principal, name string) 
 	if name == "" || utf8.RuneCountInString(name) > 120 || strings.ContainsRune(name, 0) {
 		return Project{}, ErrInvalid
 	}
-	return s.repository.Create(ctx, rand.Text(), name, actor.ID)
+	return s.repository.Create(ctx, name, actor.ID)
 }
 
 func (s *Service) List(ctx context.Context, actor acl.Principal) ([]Project, error) {

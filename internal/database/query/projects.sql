@@ -1,6 +1,6 @@
 -- name: CreateProject :one
-INSERT INTO projects(id, name, owner_id)
-    VALUES ($1, $2, $3)
+INSERT INTO projects(name, owner_id)
+    VALUES ($1, $2)
 RETURNING
     *;
 

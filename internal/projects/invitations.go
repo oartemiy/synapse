@@ -2,7 +2,6 @@ package projects
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"strings"
 
@@ -43,7 +42,7 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 		if recipient == project.OwnerID {
 			return ErrInvitationConflict
 		}
-		id, err := tx.CreateInvitation(ctx, rand.Text(), project.ID, recipient)
+		id, err := tx.CreateInvitation(ctx, project.ID, recipient)
 		if err != nil {
 			return err
 		}

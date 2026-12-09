@@ -17,7 +17,7 @@ func (r *postgresRepository) IssueAccessToken(ctx context.Context, issuance Toke
 
 func (r *postgresRepository) AccessToken(ctx context.Context, id string) (AccessToken, error) {
 	row, err := r.queries.AccessToken(ctx, id)
-	return AccessToken{Subject: database.FormatUserID(row.UserID), ClientID: row.ClientID, Resource: row.Resource, Scopes: row.Scopes}, lookupError(err)
+	return AccessToken{Subject: database.FormatID(row.UserID), ClientID: row.ClientID, Resource: row.Resource, Scopes: row.Scopes}, lookupError(err)
 }
 
 func (r *postgresRepository) ResourceToken(ctx context.Context, id, resource string) (ResourceGrant, error) {
@@ -26,7 +26,7 @@ func (r *postgresRepository) ResourceToken(ctx context.Context, id, resource str
 		return ResourceGrant{}, lookupError(err)
 	}
 	return ResourceGrant{
-		Actor:    acl.Principal{ID: database.FormatUserID(row.UserID), Role: acl.Role(row.Role)},
+		Actor:    acl.Principal{ID: database.FormatID(row.UserID), Role: acl.Role(row.Role)},
 		ClientID: row.ClientID, Scopes: row.Scopes, Expiration: row.ExpiresAt.Time,
 	}, nil
 }

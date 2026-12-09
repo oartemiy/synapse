@@ -7,10 +7,9 @@ WHERE
     username = $1;
 
 -- name: CreateProjectInvitation :one
-INSERT INTO project_invitations(id, project_id, invitee_id)
+INSERT INTO project_invitations(project_id, invitee_id)
 SELECT
-    sqlc.arg(id)::text,
-    sqlc.arg(project_id)::text,
+    sqlc.arg(project_id)::uuid,
     sqlc.arg(invitee_id)::uuid
 WHERE
     NOT EXISTS (

@@ -93,6 +93,7 @@ func TestRegistrationAndInvitations(t *testing.T) {
 
 	get(recipient, projectPage, http.StatusNotFound)
 	get(recipient, projectAPI, http.StatusNotFound)
+	get(owner, "/api/projects/unknown", http.StatusNotFound)
 	api(other, http.MethodPost, createInvite, payload, http.StatusNotFound)
 	api(admin, http.MethodPost, createInvite, payload, http.StatusNotFound)
 	api(owner, http.MethodPost, createInvite, `{"username":"missing_user"}`, http.StatusNotFound)
@@ -108,6 +109,17 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	if len(items) != 1 || items[0].ProjectName != "Private project" || items[0].ProjectID != strings.TrimPrefix(projectPage, "/projects/") {
 		t.Fatalf("unexpected pending invitations: %+v", items)
 	}
+	var projectVersion, invitationVersion int
+	if err := pool.QueryRow(t.Context(), `
+		SELECT uuid_extract_version(project_id), uuid_extract_version(id)
+		FROM project_invitations WHERE id = $1::text::uuid`, items[0].ID).Scan(&projectVersion, &invitationVersion); err != nil {
+		t.Fatal(err)
+	}
+	if projectVersion != 7 || invitationVersion != 7 {
+		t.Fatalf("expected UUIDv7 for project and invitation, got versions %d and %d", projectVersion, invitationVersion)
+	}
+	api(recipient, http.MethodPost, invitations+"/unknown/accept", "", http.StatusNotFound)
+
 	acceptPath := "/project-invitations/" + items[0].ID + "/accept"
 	if !strings.Contains(get(recipient, "/projects", http.StatusOK), `action="`+acceptPath+`"`) {
 		t.Fatal("recipient cannot accept their invitation in the browser")

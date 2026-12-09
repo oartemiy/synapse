@@ -18,7 +18,7 @@ type LockedProject struct {
 }
 
 type Repository interface {
-	Create(ctx context.Context, id, name, ownerID string) (Project, error)
+	Create(ctx context.Context, name, ownerID string) (Project, error)
 	ListRelationships(ctx context.Context, userID string) ([]ProjectRelationship, error)
 	GetRelationship(ctx context.Context, projectID, userID string) (ProjectRelationship, error)
 	UpdatePermission(ctx context.Context, projectID, userID string, permission acl.ProjectPermission) error
@@ -30,7 +30,7 @@ type Repository interface {
 type ProjectTransaction interface {
 	LockProject(ctx context.Context, projectID string) (LockedProject, error)
 	FindInviteeID(ctx context.Context, username string) (string, error)
-	CreateInvitation(ctx context.Context, id, projectID, inviteeID string) (string, error)
+	CreateInvitation(ctx context.Context, projectID, inviteeID string) (string, error)
 	LockProjectForInvitation(ctx context.Context, invitationID, userID string) error
 	AcceptInvitation(ctx context.Context, invitationID, userID string) (string, error)
 	DeleteInvitation(ctx context.Context, projectID, userID string) error

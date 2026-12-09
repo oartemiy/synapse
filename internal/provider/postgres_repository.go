@@ -37,7 +37,7 @@ func (r *postgresRepository) StoreKeys(ctx context.Context, keys KeyMaterial) er
 }
 
 func (r *postgresRepository) UsernameBySubject(ctx context.Context, subject string) (string, error) {
-	username, err := r.queries.UsernameByID(ctx, database.ParseUserID(subject))
+	username, err := r.queries.UsernameByID(ctx, database.ParseID(subject))
 	return username, lookupError(err)
 }
 

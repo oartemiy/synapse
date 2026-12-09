@@ -31,23 +31,22 @@ RETURNING
 `
 
 type AcceptProjectInvitationParams struct {
-	ID        string
+	ID        pgtype.UUID
 	InviteeID pgtype.UUID
 }
 
-func (q *Queries) AcceptProjectInvitation(ctx context.Context, arg AcceptProjectInvitationParams) (string, error) {
+func (q *Queries) AcceptProjectInvitation(ctx context.Context, arg AcceptProjectInvitationParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.ID, arg.InviteeID)
-	var project_id string
+	var project_id pgtype.UUID
 	err := row.Scan(&project_id)
 	return project_id, err
 }
 
 const createProjectInvitation = `-- name: CreateProjectInvitation :one
-INSERT INTO project_invitations(id, project_id, invitee_id)
+INSERT INTO project_invitations(project_id, invitee_id)
 SELECT
-    $1::text,
-    $2::text,
-    $3::uuid
+    $1::uuid,
+    $2::uuid
 WHERE
     NOT EXISTS (
         SELECT
@@ -55,8 +54,8 @@ WHERE
         FROM
             project_memberships
         WHERE
-            project_id = $2
-            AND user_id = $3)
+            project_id = $1
+            AND user_id = $2)
 ON CONFLICT (project_id,
     invitee_id)
     DO NOTHING
@@ -65,14 +64,13 @@ RETURNING
 `
 
 type CreateProjectInvitationParams struct {
-	ID        string
-	ProjectID string
+	ProjectID pgtype.UUID
 	InviteeID pgtype.UUID
 }
 
-func (q *Queries) CreateProjectInvitation(ctx context.Context, arg CreateProjectInvitationParams) (string, error) {
-	row := q.db.QueryRow(ctx, createProjectInvitation, arg.ID, arg.ProjectID, arg.InviteeID)
-	var id string
+func (q *Queries) CreateProjectInvitation(ctx context.Context, arg CreateProjectInvitationParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, createProjectInvitation, arg.ProjectID, arg.InviteeID)
+	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
 }
@@ -84,7 +82,7 @@ WHERE project_invitations.project_id = $1
 `
 
 type DeleteProjectInvitationParams struct {
-	ProjectID string
+	ProjectID pgtype.UUID
 	InviteeID pgtype.UUID
 }
 
@@ -109,8 +107,8 @@ ORDER BY
 `
 
 type ListProjectInvitationsRow struct {
-	ID          string
-	ProjectID   string
+	ID          pgtype.UUID
+	ProjectID   pgtype.UUID
 	ProjectName string
 }
 
@@ -148,13 +146,13 @@ FOR NO KEY UPDATE
 `
 
 type LockProjectForInvitationParams struct {
-	ID        string
+	ID        pgtype.UUID
 	InviteeID pgtype.UUID
 }
 
-func (q *Queries) LockProjectForInvitation(ctx context.Context, arg LockProjectForInvitationParams) (string, error) {
+func (q *Queries) LockProjectForInvitation(ctx context.Context, arg LockProjectForInvitationParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, lockProjectForInvitation, arg.ID, arg.InviteeID)
-	var id string
+	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
 }

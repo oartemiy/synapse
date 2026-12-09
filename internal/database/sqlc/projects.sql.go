@@ -12,20 +12,19 @@ import (
 )
 
 const createProject = `-- name: CreateProject :one
-INSERT INTO projects(id, name, owner_id)
-    VALUES ($1, $2, $3)
+INSERT INTO projects(name, owner_id)
+    VALUES ($1, $2)
 RETURNING
     id, name, owner_id, created_at
 `
 
 type CreateProjectParams struct {
-	ID      string
 	Name    string
 	OwnerID pgtype.UUID
 }
 
 func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error) {
-	row := q.db.QueryRow(ctx, createProject, arg.ID, arg.Name, arg.OwnerID)
+	row := q.db.QueryRow(ctx, createProject, arg.Name, arg.OwnerID)
 	var i Project
 	err := row.Scan(
 		&i.ID,
@@ -43,7 +42,7 @@ WHERE project_memberships.project_id = $1
 `
 
 type DeleteProjectMembershipParams struct {
-	ProjectID string
+	ProjectID pgtype.UUID
 	UserID    pgtype.UUID
 }
 
@@ -66,7 +65,7 @@ WHERE
 
 type GetProjectRelationshipParams struct {
 	UserID    pgtype.UUID
-	ProjectID string
+	ProjectID pgtype.UUID
 }
 
 type GetProjectRelationshipRow struct {
@@ -157,12 +156,12 @@ FOR NO KEY UPDATE OF p
 `
 
 type LockProjectRow struct {
-	ID      string
+	ID      pgtype.UUID
 	Name    string
 	OwnerID pgtype.UUID
 }
 
-func (q *Queries) LockProject(ctx context.Context, id string) (LockProjectRow, error) {
+func (q *Queries) LockProject(ctx context.Context, id pgtype.UUID) (LockProjectRow, error) {
 	row := q.db.QueryRow(ctx, lockProject, id)
 	var i LockProjectRow
 	err := row.Scan(&i.ID, &i.Name, &i.OwnerID)
@@ -181,7 +180,7 @@ WHERE
 
 type UpdateProjectPermissionParams struct {
 	Permission string
-	ProjectID  string
+	ProjectID  pgtype.UUID
 	UserID     pgtype.UUID
 }
 
