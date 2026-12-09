@@ -35,7 +35,7 @@ jobs:
       SYNAPSE_TEST_DATABASE_URL: postgres://synapse:test-only@127.0.0.1:5432/synapse?sslmode=disable
     services:
       postgres:
-        image: postgres:16-bookworm
+        image: postgres:18-bookworm
         env:
           POSTGRES_USER: synapse
           POSTGRES_PASSWORD: test-only

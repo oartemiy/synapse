@@ -12,13 +12,23 @@ import (
 )
 
 const accessToken = `-- name: AccessToken :one
-SELECT s.user_id, t.scopes, t.client_id, t.resource
-FROM oidc_access_tokens t JOIN sessions s ON s.id = t.session_id
-WHERE t.id = $1 AND t.expires_at > now() AND s.expires_at > now()
+SELECT
+  u.subject,
+  t.scopes,
+  t.client_id,
+  t.resource
+FROM
+  oidc_access_tokens t
+  JOIN sessions s ON s.id = t.session_id
+  JOIN users u ON u.id = s.user_id
+WHERE
+  t.id = $1
+  AND t.expires_at > now()
+  AND s.expires_at > now()
 `
 
 type AccessTokenRow struct {
-	UserID   string
+	Subject  string
 	Scopes   []string
 	ClientID string
 	Resource string
@@ -28,7 +38,7 @@ func (q *Queries) AccessToken(ctx context.Context, id string) (AccessTokenRow, e
 	row := q.db.QueryRow(ctx, accessToken, id)
 	var i AccessTokenRow
 	err := row.Scan(
-		&i.UserID,
+		&i.Subject,
 		&i.Scopes,
 		&i.ClientID,
 		&i.Resource,
@@ -37,10 +47,19 @@ func (q *Queries) AccessToken(ctx context.Context, id string) (AccessTokenRow, e
 }
 
 const completeRequest = `-- name: CompleteRequest :execrows
-UPDATE oidc_requests r SET session_id = s.id
-FROM sessions s
-WHERE r.id = $2 AND r.browser_id = $1 AND r.session_id IS NULL AND r.expires_at > now()
-  AND s.id = $3 AND s.expires_at > now()
+UPDATE
+  oidc_requests r
+SET
+  session_id = s.id
+FROM
+  sessions s
+WHERE
+  r.id = $2
+  AND r.browser_id = $1
+  AND r.session_id IS NULL
+  AND r.expires_at > now()
+  AND s.id = $3
+  AND s.expires_at > now()
 `
 
 type CompleteRequestParams struct {
@@ -58,7 +77,8 @@ func (q *Queries) CompleteRequest(ctx context.Context, arg CompleteRequestParams
 }
 
 const createRequest = `-- name: CreateRequest :exec
-INSERT INTO oidc_requests (id, browser_id, request, expires_at) VALUES ($1, $2, $3, $4)
+INSERT INTO oidc_requests(id, browser_id, request, expires_at)
+  VALUES ($1, $2, $3, $4)
 `
 
 type CreateRequestParams struct {
@@ -80,44 +100,60 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) er
 
 const createUser = `-- name: CreateUser :one
 WITH new_user AS (
-    INSERT INTO users (id, username, password_hash) VALUES ($1, $2, $3) RETURNING id, username, password_hash
+INSERT INTO users(username, password_hash)
+    VALUES ($1, $2)
+  RETURNING
+    id, subject, username
 ), assignment AS (
-    INSERT INTO user_roles (user_id, role) SELECT id, $4 FROM new_user RETURNING user_id, role
+INSERT INTO user_roles(user_id, role)
+  SELECT
+    id,
+    $3
+  FROM
+    new_user
+  RETURNING
+    user_id, role
 )
-SELECT new_user.id, new_user.username, assignment.role FROM new_user JOIN assignment ON assignment.user_id = new_user.id
+SELECT
+  new_user.subject,
+  new_user.username,
+  assignment.role
+FROM
+  new_user
+  JOIN assignment ON assignment.user_id = new_user.id
 `
 
 type CreateUserParams struct {
-	ID           string
 	Username     string
 	PasswordHash string
 	Role         string
 }
 
 type CreateUserRow struct {
-	ID       string
+	Subject  string
 	Username string
 	Role     string
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error) {
-	row := q.db.QueryRow(ctx, createUser,
-		arg.ID,
-		arg.Username,
-		arg.PasswordHash,
-		arg.Role,
-	)
+	row := q.db.QueryRow(ctx, createUser, arg.Username, arg.PasswordHash, arg.Role)
 	var i CreateUserRow
-	err := row.Scan(&i.ID, &i.Username, &i.Role)
+	err := row.Scan(&i.Subject, &i.Username, &i.Role)
 	return i, err
 }
 
 const credentials = `-- name: Credentials :one
-SELECT id, password_hash FROM users WHERE username = $1
+SELECT
+  id,
+  password_hash
+FROM
+  users
+WHERE
+  username = $1
 `
 
 type CredentialsRow struct {
-	ID           string
+	ID           int32
 	PasswordHash string
 }
 
@@ -130,7 +166,10 @@ func (q *Queries) Credentials(ctx context.Context, username string) (Credentials
 
 const declineRequest = `-- name: DeclineRequest :execrows
 DELETE FROM oidc_requests
-WHERE id = $1 AND browser_id = $2 AND session_id IS NULL AND expires_at > now()
+WHERE id = $1
+  AND browser_id = $2
+  AND session_id IS NULL
+  AND expires_at > now()
 `
 
 type DeclineRequestParams struct {
@@ -147,7 +186,8 @@ func (q *Queries) DeclineRequest(ctx context.Context, arg DeclineRequestParams) 
 }
 
 const deleteRequest = `-- name: DeleteRequest :exec
-DELETE FROM oidc_requests WHERE id = $1
+DELETE FROM oidc_requests
+WHERE id = $1
 `
 
 func (q *Queries) DeleteRequest(ctx context.Context, id string) error {
@@ -156,7 +196,8 @@ func (q *Queries) DeleteRequest(ctx context.Context, id string) error {
 }
 
 const deleteSession = `-- name: DeleteSession :exec
-DELETE FROM sessions WHERE id = $1
+DELETE FROM sessions
+WHERE id = $1
 `
 
 func (q *Queries) DeleteSession(ctx context.Context, id string) error {
@@ -166,13 +207,31 @@ func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 
 const issueAccessToken = `-- name: IssueAccessToken :execrows
 WITH redeemed AS (
-    UPDATE oidc_requests r SET consumed = true FROM sessions s
-    WHERE r.id = $6 AND r.code_expires_at > now() AND r.expires_at > now() AND NOT r.consumed
-      AND s.id = r.session_id AND s.expires_at > now()
-    RETURNING r.session_id
-)
-INSERT INTO oidc_access_tokens (id, session_id, client_id, scopes, expires_at, resource)
-SELECT $1, session_id, $2, $3, $4, $5 FROM redeemed
+  UPDATE
+    oidc_requests r
+  SET
+    consumed = TRUE
+  FROM
+    sessions s
+  WHERE
+    r.id = $6
+    AND r.code_expires_at > now()
+    AND r.expires_at > now()
+    AND NOT r.consumed
+    AND s.id = r.session_id
+    AND s.expires_at > now()
+  RETURNING
+    r.session_id)
+INSERT INTO oidc_access_tokens(id, session_id, client_id, scopes, expires_at, resource)
+SELECT
+  $1,
+  session_id,
+  $2,
+  $3,
+  $4,
+  $5
+FROM
+  redeemed
 `
 
 type IssueAccessTokenParams struct {
@@ -200,7 +259,13 @@ func (q *Queries) IssueAccessToken(ctx context.Context, arg IssueAccessTokenPara
 }
 
 const keys = `-- name: Keys :one
-SELECT signing_key, token_key FROM oidc_keys WHERE singleton
+SELECT
+  signing_key,
+  token_key
+FROM
+  oidc_keys
+WHERE
+  singleton
 `
 
 type KeysRow struct {
@@ -216,7 +281,8 @@ func (q *Queries) Keys(ctx context.Context) (KeysRow, error) {
 }
 
 const purgeRequests = `-- name: PurgeRequests :exec
-DELETE FROM oidc_requests WHERE expires_at <= now()
+DELETE FROM oidc_requests
+WHERE expires_at <= now()
 `
 
 func (q *Queries) PurgeRequests(ctx context.Context) error {
@@ -225,7 +291,8 @@ func (q *Queries) PurgeRequests(ctx context.Context) error {
 }
 
 const purgeSessions = `-- name: PurgeSessions :exec
-DELETE FROM sessions WHERE expires_at <= now()
+DELETE FROM sessions
+WHERE expires_at <= now()
 `
 
 func (q *Queries) PurgeSessions(ctx context.Context) error {
@@ -234,7 +301,8 @@ func (q *Queries) PurgeSessions(ctx context.Context) error {
 }
 
 const purgeTokens = `-- name: PurgeTokens :exec
-DELETE FROM oidc_access_tokens WHERE expires_at <= now()
+DELETE FROM oidc_access_tokens
+WHERE expires_at <= now()
 `
 
 func (q *Queries) PurgeTokens(ctx context.Context) error {
@@ -243,9 +311,21 @@ func (q *Queries) PurgeTokens(ctx context.Context) error {
 }
 
 const requestByCode = `-- name: RequestByCode :one
-SELECT r.id, r.browser_id, r.request, s.user_id AS subject, s.authenticated_at
-FROM oidc_requests r JOIN sessions s ON s.id = r.session_id
-WHERE r.code_hash = $1 AND r.code_expires_at > now() AND r.expires_at > now() AND NOT r.consumed
+SELECT
+  r.id,
+  r.browser_id,
+  r.request,
+  u.subject,
+  s.authenticated_at
+FROM
+  oidc_requests r
+  JOIN sessions s ON s.id = r.session_id
+  JOIN users u ON u.id = s.user_id
+WHERE
+  r.code_hash = $1
+  AND r.code_expires_at > now()
+  AND r.expires_at > now()
+  AND NOT r.consumed
   AND s.expires_at > now()
 `
 
@@ -271,9 +351,20 @@ func (q *Queries) RequestByCode(ctx context.Context, codeHash pgtype.Text) (Requ
 }
 
 const requestByID = `-- name: RequestByID :one
-SELECT r.id, r.browser_id, r.request, COALESCE(s.user_id, '')::text AS subject, s.authenticated_at
-FROM oidc_requests r LEFT JOIN sessions s ON r.session_id = s.id AND s.expires_at > now()
-WHERE r.id = $1 AND r.expires_at > now()
+SELECT
+  r.id,
+  r.browser_id,
+  r.request,
+  COALESCE(u.subject, '')::text AS subject,
+  s.authenticated_at
+FROM
+  oidc_requests r
+  LEFT JOIN sessions s ON r.session_id = s.id
+    AND s.expires_at > now()
+  LEFT JOIN users u ON u.id = s.user_id
+WHERE
+  r.id = $1
+  AND r.expires_at > now()
 `
 
 type RequestByIDRow struct {
@@ -298,11 +389,22 @@ func (q *Queries) RequestByID(ctx context.Context, id string) (RequestByIDRow, e
 }
 
 const resourceToken = `-- name: ResourceToken :one
-SELECT s.user_id, ur.role, t.client_id, t.scopes, t.expires_at
-FROM oidc_access_tokens t
-JOIN sessions s ON s.id = t.session_id
-JOIN user_roles ur ON ur.user_id = s.user_id
-WHERE t.id = $1 AND t.resource = $2 AND t.expires_at > now() AND s.expires_at > now()
+SELECT
+  u.subject,
+  ur.role,
+  t.client_id,
+  t.scopes,
+  t.expires_at
+FROM
+  oidc_access_tokens t
+  JOIN sessions s ON s.id = t.session_id
+  JOIN users u ON u.id = s.user_id
+  JOIN user_roles ur ON ur.user_id = s.user_id
+WHERE
+  t.id = $1
+  AND t.resource = $2
+  AND t.expires_at > now()
+  AND s.expires_at > now()
 `
 
 type ResourceTokenParams struct {
@@ -311,7 +413,7 @@ type ResourceTokenParams struct {
 }
 
 type ResourceTokenRow struct {
-	UserID    string
+	Subject   string
 	Role      string
 	ClientID  string
 	Scopes    []string
@@ -322,7 +424,7 @@ func (q *Queries) ResourceToken(ctx context.Context, arg ResourceTokenParams) (R
 	row := q.db.QueryRow(ctx, resourceToken, arg.ID, arg.Resource)
 	var i ResourceTokenRow
 	err := row.Scan(
-		&i.UserID,
+		&i.Subject,
 		&i.Role,
 		&i.ClientID,
 		&i.Scopes,
@@ -332,7 +434,9 @@ func (q *Queries) ResourceToken(ctx context.Context, arg ResourceTokenParams) (R
 }
 
 const revokeToken = `-- name: RevokeToken :exec
-DELETE FROM oidc_access_tokens WHERE id = $1 AND client_id = $2
+DELETE FROM oidc_access_tokens
+WHERE id = $1
+  AND client_id = $2
 `
 
 type RevokeTokenParams struct {
@@ -346,8 +450,17 @@ func (q *Queries) RevokeToken(ctx context.Context, arg RevokeTokenParams) error 
 }
 
 const saveCode = `-- name: SaveCode :execrows
-UPDATE oidc_requests SET code_hash = $2, code_expires_at = now() + interval '90 seconds'
-WHERE id = $1 AND browser_id = $3 AND session_id IS NOT NULL AND code_hash IS NULL AND expires_at > now()
+UPDATE
+  oidc_requests
+SET
+  code_hash = $2,
+  code_expires_at = now() + interval '90 seconds'
+WHERE
+  id = $1
+  AND browser_id = $3
+  AND session_id IS NOT NULL
+  AND code_hash IS NULL
+  AND expires_at > now()
 `
 
 type SaveCodeParams struct {
@@ -365,13 +478,22 @@ func (q *Queries) SaveCode(ctx context.Context, arg SaveCodeParams) (int64, erro
 }
 
 const session = `-- name: Session :one
-SELECT users.id, users.username, user_roles.role, sessions.authenticated_at
-FROM sessions JOIN users ON users.id = sessions.user_id JOIN user_roles ON user_roles.user_id = users.id
-WHERE sessions.id = $1 AND sessions.expires_at > now()
+SELECT
+  users.subject,
+  users.username,
+  user_roles.role,
+  sessions.authenticated_at
+FROM
+  sessions
+  JOIN users ON users.id = sessions.user_id
+  JOIN user_roles ON user_roles.user_id = users.id
+WHERE
+  sessions.id = $1
+  AND sessions.expires_at > now()
 `
 
 type SessionRow struct {
-	ID              string
+	Subject         string
 	Username        string
 	Role            string
 	AuthenticatedAt pgtype.Timestamptz
@@ -381,7 +503,7 @@ func (q *Queries) Session(ctx context.Context, id string) (SessionRow, error) {
 	row := q.db.QueryRow(ctx, session, id)
 	var i SessionRow
 	err := row.Scan(
-		&i.ID,
+		&i.Subject,
 		&i.Username,
 		&i.Role,
 		&i.AuthenticatedAt,
@@ -390,12 +512,13 @@ func (q *Queries) Session(ctx context.Context, id string) (SessionRow, error) {
 }
 
 const startSession = `-- name: StartSession :exec
-INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, $3)
+INSERT INTO sessions(id, user_id, expires_at)
+  VALUES ($1, $2, $3)
 `
 
 type StartSessionParams struct {
 	ID        string
-	UserID    string
+	UserID    int32
 	ExpiresAt pgtype.Timestamptz
 }
 
@@ -405,7 +528,10 @@ func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) erro
 }
 
 const storeKeys = `-- name: StoreKeys :exec
-INSERT INTO oidc_keys (singleton, signing_key, token_key) VALUES (true, $1, $2) ON CONFLICT DO NOTHING
+INSERT INTO oidc_keys(singleton, signing_key, token_key)
+  VALUES (TRUE, $1, $2)
+ON CONFLICT
+  DO NOTHING
 `
 
 type StoreKeysParams struct {
@@ -418,19 +544,27 @@ func (q *Queries) StoreKeys(ctx context.Context, arg StoreKeysParams) error {
 	return err
 }
 
-const user = `-- name: User :one
-SELECT users.id, users.username, user_roles.role FROM users JOIN user_roles ON user_roles.user_id = users.id WHERE users.id = $1
+const userBySubject = `-- name: UserBySubject :one
+SELECT
+  users.subject,
+  users.username,
+  user_roles.role
+FROM
+  users
+  JOIN user_roles ON user_roles.user_id = users.id
+WHERE
+  users.subject = $1
 `
 
-type UserRow struct {
-	ID       string
+type UserBySubjectRow struct {
+	Subject  string
 	Username string
 	Role     string
 }
 
-func (q *Queries) User(ctx context.Context, id string) (UserRow, error) {
-	row := q.db.QueryRow(ctx, user, id)
-	var i UserRow
-	err := row.Scan(&i.ID, &i.Username, &i.Role)
+func (q *Queries) UserBySubject(ctx context.Context, subject string) (UserBySubjectRow, error) {
+	row := q.db.QueryRow(ctx, userBySubject, subject)
+	var i UserBySubjectRow
+	err := row.Scan(&i.Subject, &i.Username, &i.Role)
 	return i, err
 }

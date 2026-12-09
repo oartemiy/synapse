@@ -8,11 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/oartemiy/synapse/internal/acl"
-	db "github.com/oartemiy/synapse/internal/database/sqlc"
 )
 
 var (
@@ -29,16 +25,11 @@ type Project struct {
 }
 
 type Service struct {
-	pool    *pgxpool.Pool
-	queries *db.Queries
+	repository Repository
 }
 
-func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, queries: db.New(pool)}
-}
-
-func fromRow(row db.Project) Project {
-	return Project{ID: row.ID, Name: row.Name, OwnerID: row.OwnerID, CreatedAt: row.CreatedAt.Time}
+func NewWithRepository(repository Repository) *Service {
+	return &Service{repository: repository}
 }
 
 func (s *Service) Create(ctx context.Context, actor acl.Principal, name string) (Project, error) {
@@ -49,19 +40,18 @@ func (s *Service) Create(ctx context.Context, actor acl.Principal, name string) 
 	if name == "" || utf8.RuneCountInString(name) > 120 || strings.ContainsRune(name, 0) {
 		return Project{}, ErrInvalid
 	}
-	row, err := s.queries.CreateProject(ctx, db.CreateProjectParams{ID: rand.Text(), Name: name, OwnerID: actor.ID})
-	return fromRow(row), err
+	return s.repository.Create(ctx, rand.Text(), name, actor.ID)
 }
 
 func (s *Service) List(ctx context.Context, actor acl.Principal) ([]Project, error) {
-	rows, err := s.queries.ListProjectRelationships(ctx, actor.ID)
+	rows, err := s.repository.ListRelationships(ctx, actor.ID)
 	if err != nil {
 		return nil, err
 	}
 	visible := make([]Project, 0, len(rows))
 	for _, row := range rows {
-		if canRead(actor, row.Project, row.Permission) {
-			visible = append(visible, fromRow(row.Project))
+		if canRead(actor, row.OwnerID, row.Permission) {
+			visible = append(visible, row.Project)
 		}
 	}
 	return visible, nil
@@ -71,22 +61,19 @@ func (s *Service) Get(ctx context.Context, actor acl.Principal, id string) (Proj
 	if strings.ContainsRune(id, 0) {
 		return Project{}, ErrNotFound
 	}
-	row, err := s.queries.GetProjectRelationship(ctx, db.GetProjectRelationshipParams{ProjectID: id, UserID: actor.ID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Project{}, ErrNotFound
-	}
+	row, err := s.repository.GetRelationship(ctx, id, actor.ID)
 	if err != nil {
 		return Project{}, err
 	}
-	if !canRead(actor, row.Project, row.Permission) {
+	if !canRead(actor, row.OwnerID, row.Permission) {
 		return Project{}, ErrNotFound
 	}
-	return fromRow(row.Project), nil
+	return row.Project, nil
 }
 
-func canRead(actor acl.Principal, row db.Project, permission string) bool {
+func canRead(actor acl.Principal, ownerSubject string, permission acl.ProjectPermission) bool {
 	return acl.AllowedProject(actor, acl.ReadProject, acl.ProjectAccess{
-		OwnerID: row.OwnerID, Permission: acl.ProjectPermission(permission),
+		OwnerID: ownerSubject, Permission: permission,
 	})
 }
 
@@ -97,13 +84,7 @@ func (s *Service) AssignPermission(ctx context.Context, actor acl.Principal, pro
 	if permission != acl.ProjectRead || strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	count, err := s.queries.UpdateProjectPermission(ctx, db.UpdateProjectPermissionParams{
-		ProjectID: projectID, UserID: userID, Permission: string(permission),
-	})
-	if err == nil && count == 0 {
-		return ErrNotFound
-	}
-	return err
+	return s.repository.UpdatePermission(ctx, projectID, userID, permission)
 }
 
 func (s *Service) RevokePermission(ctx context.Context, actor acl.Principal, projectID, userID string) error {
@@ -113,16 +94,15 @@ func (s *Service) RevokePermission(ctx context.Context, actor acl.Principal, pro
 	if strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		if _, err := q.LockProject(ctx, projectID); errors.Is(err, pgx.ErrNoRows) {
+	return s.repository.WithinTransaction(ctx, func(tx ProjectTransaction) error {
+		if _, err := tx.LockProject(ctx, projectID); errors.Is(err, ErrNotFound) {
 			return nil
 		} else if err != nil {
 			return err
 		}
-		if err := q.DeleteProjectInvitation(ctx, db.DeleteProjectInvitationParams{ProjectID: projectID, InviteeID: userID}); err != nil {
+		if err := tx.DeleteInvitation(ctx, projectID, userID); err != nil {
 			return err
 		}
-		return q.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{ProjectID: projectID, UserID: userID})
+		return tx.DeleteMembership(ctx, projectID, userID)
 	})
 }

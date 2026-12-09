@@ -7,13 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	oidchttp "github.com/zitadel/oidc/v3/pkg/http"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
 	"github.com/oartemiy/synapse/internal/acl"
-	db "github.com/oartemiy/synapse/internal/database/sqlc"
 )
 
 type resourceKey struct{}
@@ -97,15 +95,13 @@ func (p *Provider) ConsentRequired(w http.ResponseWriter, r *http.Request, pendi
 }
 
 func (p *Provider) Deny(w http.ResponseWriter, r *http.Request, pending *AuthRequest) {
-	n, err := p.store.q.DeclineRequest(r.Context(), db.DeclineRequestParams{
-		ID: pending.GetID(), BrowserID: browserID(r.Context()),
-	})
-	if err != nil {
-		op.AuthRequestError(w, r, pending, oidc.ErrServerError(), p.Provider)
+	err := p.store.repository.DeclineRequest(r.Context(), pending.GetID(), browserID(r.Context()))
+	if errors.Is(err, ErrNotFound) {
+		http.Error(w, "Authorization request unavailable", http.StatusBadRequest)
 		return
 	}
-	if n != 1 {
-		http.Error(w, "Authorization request unavailable", http.StatusBadRequest)
+	if err != nil {
+		op.AuthRequestError(w, r, pending, oidc.ErrServerError(), p.Provider)
 		return
 	}
 	op.AuthRequestError(w, r, pending, oidc.ErrAccessDenied(), p.Provider)
@@ -132,18 +128,15 @@ func (p *Provider) ResourceGrant(ctx context.Context, bearer, resource string) (
 	if !ok || id == "" || subject == "" {
 		return ResourceGrant{}, ErrInvalidResourceToken
 	}
-	row, err := p.store.q.ResourceToken(ctx, db.ResourceTokenParams{ID: id, Resource: resource})
-	if errors.Is(err, pgx.ErrNoRows) {
+	grant, err := p.store.repository.ResourceToken(ctx, id, resource)
+	if errors.Is(err, ErrNotFound) {
 		return ResourceGrant{}, ErrInvalidResourceToken
 	}
 	if err != nil {
 		return ResourceGrant{}, err
 	}
-	if row.UserID != subject || !p.store.clients[row.ClientID].MCP {
+	if grant.Actor.ID != subject || !p.store.clients[grant.ClientID].MCP {
 		return ResourceGrant{}, ErrInvalidResourceToken
 	}
-	return ResourceGrant{
-		Actor:    acl.Principal{ID: row.UserID, Role: acl.Role(row.Role)},
-		ClientID: row.ClientID, Scopes: row.Scopes, Expiration: row.ExpiresAt.Time,
-	}, nil
+	return grant, nil
 }

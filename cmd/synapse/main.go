@@ -70,7 +70,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("configure OIDC provider: %w", err)
 	}
-	go purge(ctx, ids)
+	go purge(ctx, ids, oidc)
 	server := &http.Server{
 		Addr: cfg.Listen, Handler: portal.New(cfg, ids, members.NewCreator(ids), projects.New(pool), oidc),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
@@ -94,11 +94,11 @@ func run(ctx context.Context, args []string) error {
 	return nil
 }
 
-func purge(ctx context.Context, ids *identity.Service) {
+func purge(ctx context.Context, ids *identity.Service, oidc *provider.Provider) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
-		if err := ids.Purge(ctx); err != nil && ctx.Err() == nil {
+		if err := errors.Join(ids.Purge(ctx), oidc.Purge(ctx)); err != nil && ctx.Err() == nil {
 			slog.Error("purge expired authentication state failed")
 		}
 		select {

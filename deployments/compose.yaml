@@ -1,13 +1,13 @@
 name: synapse
 services:
   db:
-    image: postgres:16-bookworm
+    image: postgres:18-bookworm
     environment:
       POSTGRES_USER: synapse
       POSTGRES_DB: synapse
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
     volumes:
-      - postgres:/var/lib/postgresql/data
+      - postgres18:/var/lib/postgresql
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "synapse", "-d", "synapse"]
       interval: 2s
@@ -54,5 +54,5 @@ services:
       - portal
 
 volumes:
-  postgres:
+  postgres18:
   hub:

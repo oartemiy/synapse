@@ -10,19 +10,20 @@ import (
 )
 
 const createProject = `-- name: CreateProject :one
-INSERT INTO projects (id, name, owner_id)
-VALUES ($1, $2, $3)
-RETURNING id, name, owner_id, created_at
+INSERT INTO projects(id, name, owner_id)
+    VALUES ($1, $2, (SELECT u.id FROM users u WHERE u.subject = $3))
+RETURNING
+    id, name, owner_id, created_at
 `
 
 type CreateProjectParams struct {
-	ID      string
-	Name    string
-	OwnerID string
+	ID           string
+	Name         string
+	OwnerSubject string
 }
 
 func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error) {
-	row := q.db.QueryRow(ctx, createProject, arg.ID, arg.Name, arg.OwnerID)
+	row := q.db.QueryRow(ctx, createProject, arg.ID, arg.Name, arg.OwnerSubject)
 	var i Project
 	err := row.Scan(
 		&i.ID,
@@ -35,69 +36,99 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 
 const deleteProjectMembership = `-- name: DeleteProjectMembership :exec
 DELETE FROM project_memberships
-WHERE project_id = $1 AND user_id = $2
+WHERE project_memberships.project_id = $1
+    AND project_memberships.user_id = (SELECT u.id FROM users u WHERE u.subject = $2)
 `
 
 type DeleteProjectMembershipParams struct {
 	ProjectID string
-	UserID    string
+	Subject   string
 }
 
 func (q *Queries) DeleteProjectMembership(ctx context.Context, arg DeleteProjectMembershipParams) error {
-	_, err := q.db.Exec(ctx, deleteProjectMembership, arg.ProjectID, arg.UserID)
+	_, err := q.db.Exec(ctx, deleteProjectMembership, arg.ProjectID, arg.Subject)
 	return err
 }
 
 const getProjectRelationship = `-- name: GetProjectRelationship :one
-SELECT p.id, p.name, p.owner_id, p.created_at, COALESCE(m.permission, '')::text AS permission
-FROM projects p
-LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = $1
-WHERE p.id = $2
+SELECT
+    p.id, p.name, p.owner_id, p.created_at,
+    owner.subject AS owner_subject,
+    COALESCE(m.permission, '')::text AS permission
+FROM
+    projects p
+    JOIN users owner ON owner.id = p.owner_id
+    LEFT JOIN project_memberships m ON m.project_id = p.id
+        AND m.user_id = (SELECT u.id FROM users u WHERE u.subject = $1)
+WHERE
+    p.id = $2
 `
 
 type GetProjectRelationshipParams struct {
-	UserID    string
+	Subject   string
 	ProjectID string
 }
 
 type GetProjectRelationshipRow struct {
-	Project    Project
-	Permission string
+	Project      Project
+	OwnerSubject string
+	Permission   string
 }
 
 func (q *Queries) GetProjectRelationship(ctx context.Context, arg GetProjectRelationshipParams) (GetProjectRelationshipRow, error) {
-	row := q.db.QueryRow(ctx, getProjectRelationship, arg.UserID, arg.ProjectID)
+	row := q.db.QueryRow(ctx, getProjectRelationship, arg.Subject, arg.ProjectID)
 	var i GetProjectRelationshipRow
 	err := row.Scan(
 		&i.Project.ID,
 		&i.Project.Name,
 		&i.Project.OwnerID,
 		&i.Project.CreatedAt,
+		&i.OwnerSubject,
 		&i.Permission,
 	)
 	return i, err
 }
 
 const listProjectRelationships = `-- name: ListProjectRelationships :many
-WITH related AS (
-    SELECT id AS project_id FROM projects WHERE owner_id = $1
+WITH actor AS (
+    SELECT u.id FROM users u WHERE u.subject = $1
+), related AS (
+    SELECT
+        id AS project_id
+    FROM
+        projects
+    WHERE
+        owner_id = (SELECT id FROM actor)
     UNION
-    SELECT project_id FROM project_memberships WHERE user_id = $1
-)
-SELECT p.id, p.name, p.owner_id, p.created_at, COALESCE(m.permission, '')::text AS permission
-FROM related
-JOIN projects p ON p.id = related.project_id
-LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = $1
-ORDER BY p.created_at DESC, p.id
+    SELECT
+        project_id
+    FROM
+        project_memberships
+    WHERE
+        user_id = (SELECT id FROM actor))
+SELECT
+    p.id, p.name, p.owner_id, p.created_at,
+    owner.subject AS owner_subject,
+    COALESCE(m.permission, '')::text AS permission
+FROM
+    related
+    JOIN projects p ON p.id = related.project_id
+    JOIN users owner ON owner.id = p.owner_id
+    LEFT JOIN project_memberships m ON m.project_id = p.id
+        AND m.user_id = (SELECT id FROM actor)
+    ORDER BY
+        p.created_at DESC,
+        p.id
 `
 
 type ListProjectRelationshipsRow struct {
-	Project    Project
-	Permission string
+	Project      Project
+	OwnerSubject string
+	Permission   string
 }
 
-func (q *Queries) ListProjectRelationships(ctx context.Context, userID string) ([]ListProjectRelationshipsRow, error) {
-	rows, err := q.db.Query(ctx, listProjectRelationships, userID)
+func (q *Queries) ListProjectRelationships(ctx context.Context, subject string) ([]ListProjectRelationshipsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectRelationships, subject)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +141,7 @@ func (q *Queries) ListProjectRelationships(ctx context.Context, userID string) (
 			&i.Project.Name,
 			&i.Project.OwnerID,
 			&i.Project.CreatedAt,
+			&i.OwnerSubject,
 			&i.Permission,
 		); err != nil {
 			return nil, err
@@ -123,35 +155,53 @@ func (q *Queries) ListProjectRelationships(ctx context.Context, userID string) (
 }
 
 const lockProject = `-- name: LockProject :one
-SELECT id, name, owner_id, created_at FROM projects WHERE id = $1 FOR NO KEY UPDATE
+SELECT
+    p.id, p.name, p.owner_id, owner.subject AS owner_subject
+FROM
+    projects p
+    JOIN users owner ON owner.id = p.owner_id
+WHERE
+    p.id = $1
+FOR NO KEY UPDATE OF p
 `
 
-func (q *Queries) LockProject(ctx context.Context, id string) (Project, error) {
+type LockProjectRow struct {
+	ID           string
+	Name         string
+	OwnerID      int32
+	OwnerSubject string
+}
+
+func (q *Queries) LockProject(ctx context.Context, id string) (LockProjectRow, error) {
 	row := q.db.QueryRow(ctx, lockProject, id)
-	var i Project
+	var i LockProjectRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.OwnerID,
-		&i.CreatedAt,
+		&i.OwnerSubject,
 	)
 	return i, err
 }
 
 const updateProjectPermission = `-- name: UpdateProjectPermission :execrows
-UPDATE project_memberships
-SET permission = $1
-WHERE project_id = $2 AND user_id = $3
+UPDATE
+    project_memberships
+SET
+    permission = $1
+WHERE
+    project_id = $2
+    AND project_memberships.user_id = (SELECT u.id FROM users u WHERE u.subject = $3)
 `
 
 type UpdateProjectPermissionParams struct {
 	Permission string
 	ProjectID  string
-	UserID     string
+	Subject    string
 }
 
 func (q *Queries) UpdateProjectPermission(ctx context.Context, arg UpdateProjectPermissionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateProjectPermission, arg.Permission, arg.ProjectID, arg.UserID)
+	result, err := q.db.Exec(ctx, updateProjectPermission, arg.Permission, arg.ProjectID, arg.Subject)
 	if err != nil {
 		return 0, err
 	}

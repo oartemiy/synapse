@@ -18,6 +18,8 @@ docker compose --env-file deployments/.env -f deployments/compose.yaml exec port
 
 Сгенерируйте `deployments/.env` один раз. Docker Compose хранит PostgreSQL и состояние JupyterHub в именованных томах. Миграции goose применяются при запуске портала и перед `create-admin`. Пароль администратора вводится дважды в интерактивном терминале без эха. Используйте пароль длиной от 12 до 128 байт.
 
+При переходе с PostgreSQL 16 Compose создаёт новый том `postgres18`. Для запуска с чистой БД и новым томом JupyterHub используйте отдельный проект Compose. Остановите прежний стенд командой `docker compose --env-file deployments/.env -f deployments/compose.yaml down` и добавьте `-p synapse-fresh` к обеим командам Compose выше, чтобы запустить новый стенд с отдельными томами.
+
 1. Откройте [портал](http://portal.localhost:8080/) и нажмите **Create an account**. Создайте две отдельные учётные записи. Имя начинается со строчной латинской буквы и содержит от 3 до 32 строчных латинских букв, цифр или знаков подчёркивания.
 2. Войдите под первой учётной записью, откройте **Projects**, создайте проект и отправьте приглашение по имени второго пользователя.
 3. Войдите под второй учётной записью в независимой сессии браузера. Приглашение появится в **Projects → Invitations**. Примите его. Портал откроет проект и добавит его в список доступных.
@@ -54,7 +56,7 @@ curl -fsS http://portal.localhost:8080/keys | diff /tmp/synapse-jwks-before.json
 
 ```sh
 docker run --rm -d --name synapse-test-db -p 127.0.0.1:55432:5432 \
-  -e POSTGRES_USER=synapse -e POSTGRES_PASSWORD=test-only postgres:16-bookworm
+  -e POSTGRES_USER=synapse -e POSTGRES_PASSWORD=test-only postgres:18-bookworm
 until docker exec synapse-test-db pg_isready -U synapse; do sleep 1; done
 SYNAPSE_TEST_DATABASE_URL='postgres://synapse:test-only@127.0.0.1:55432/synapse?sslmode=disable' make test
 docker stop synapse-test-db
@@ -156,4 +158,4 @@ unset SYNAPSE_DEMO_ADMIN_PASSWORD
 
 `{project}` — идентификатор из ответа на создание, `{user}` — Account ID пользователя. Ожидающее приглашение не даёт права читать проект через браузер, REST или MCP. Повторная отправка приглашения действующему участнику или пользователю с ожидающим приглашением возвращает 409. Использованное, отменённое или чужое приглашение при попытке принятия возвращает 404. Администратор не может выдать право самому себе. Отзыв членства сохраняет доступ владельца. Все изменения требуют сессию и заголовок `X-CSRF-Token`. Политика находится в `internal/acl`, а все операции с проектами доступны через общий сервис в `internal/projects`.
 
-Запросы хранятся в `internal/database/query`, миграции в `internal/database/migrations`. Для регенерации Go-обёрток используйте `go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0 generate`.
+Полная схема для пустой PostgreSQL находится в [`00001_schema.sql`](internal/database/migrations/00001_schema.sql). Goose применяет этот же файл при первом запуске, а sqlc использует его для генерации Go-обёрток. Запросы хранятся в `internal/database/query`. Для регенерации Go-обёрток используйте `go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0 generate`.

@@ -13,8 +13,6 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
@@ -162,7 +160,7 @@ func (p *Portal) current(r *http.Request) (identity.Session, error) {
 
 func (p *Portal) require(w http.ResponseWriter, r *http.Request) (identity.Session, bool) {
 	session, err := p.current(r)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, identity.ErrSessionNotFound) {
 		http.Error(w, "Authentication required", http.StatusUnauthorized)
 		return identity.Session{}, false
 	}
@@ -211,7 +209,7 @@ func (p *Portal) profile(w http.ResponseWriter, r *http.Request, session identit
 
 func (p *Portal) home(w http.ResponseWriter, r *http.Request) {
 	session, err := p.current(r)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, identity.ErrSessionNotFound) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
@@ -244,7 +242,7 @@ func (p *Portal) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, err := p.current(r)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err != nil && !errors.Is(err, identity.ErrSessionNotFound) {
 		http.Error(w, "Service unavailable", http.StatusServiceUnavailable)
 		return
 	}

@@ -6,10 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/oartemiy/synapse/internal/acl"
-	db "github.com/oartemiy/synapse/internal/database/sqlc"
 	"github.com/oartemiy/synapse/internal/identity"
 )
 
@@ -27,38 +24,26 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 	}
 
 	var invitation Invitation
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
+	err := s.repository.WithinTransaction(ctx, func(tx ProjectTransaction) error {
 		// Serialize invitation creation, acceptance and revocation for this project.
-		project, err := q.LockProject(ctx, projectID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		project, err := tx.LockProject(ctx, projectID)
 		if err != nil {
 			return err
 		}
-		if !acl.AllowedProject(actor, acl.InviteProjectMember, acl.ProjectAccess{OwnerID: project.OwnerID}) {
+		if !acl.AllowedProject(actor, acl.InviteProjectMember, acl.ProjectAccess{OwnerID: project.OwnerSubject}) {
 			return ErrNotFound
 		}
 		if !identity.ValidUsername(username) {
 			return ErrInvalid
 		}
-		recipient, err := q.ProjectInviteeID(ctx, username)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		recipient, err := tx.FindInviteeID(ctx, username)
 		if err != nil {
 			return err
 		}
 		if recipient == project.OwnerID {
 			return ErrInvitationConflict
 		}
-		id, err := q.CreateProjectInvitation(ctx, db.CreateProjectInvitationParams{
-			ID: rand.Text(), ProjectID: project.ID, InviteeID: recipient,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrInvitationConflict
-		}
+		id, err := tx.CreateInvitation(ctx, rand.Text(), project.ID, recipient)
 		if err != nil {
 			return err
 		}
@@ -69,15 +54,7 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 }
 
 func (s *Service) ListInvitations(ctx context.Context, actor acl.Principal) ([]Invitation, error) {
-	items, err := s.queries.ListProjectInvitations(ctx, actor.ID)
-	if err != nil {
-		return nil, err
-	}
-	invitations := make([]Invitation, 0, len(items))
-	for _, item := range items {
-		invitations = append(invitations, Invitation(item))
-	}
-	return invitations, nil
+	return s.repository.ListInvitations(ctx, actor.ID)
 }
 
 func (s *Service) AcceptInvitation(ctx context.Context, actor acl.Principal, id string) (string, error) {
@@ -86,19 +63,12 @@ func (s *Service) AcceptInvitation(ctx context.Context, actor acl.Principal, id 
 	}
 
 	var projectID string
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.queries.WithTx(tx)
-		_, err := q.LockProjectForInvitation(ctx, db.LockProjectForInvitationParams{ID: id, InviteeID: actor.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
+	err := s.repository.WithinTransaction(ctx, func(tx ProjectTransaction) error {
+		if err := tx.LockProjectForInvitation(ctx, id, actor.ID); err != nil {
 			return err
 		}
-		projectID, err = q.AcceptProjectInvitation(ctx, db.AcceptProjectInvitationParams{ID: id, InviteeID: actor.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		var err error
+		projectID, err = tx.AcceptInvitation(ctx, id, actor.ID)
 		return err
 	})
 	return projectID, err

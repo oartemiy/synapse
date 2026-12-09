@@ -11,42 +11,61 @@ import (
 
 const acceptProjectInvitation = `-- name: AcceptProjectInvitation :one
 WITH consumed AS (
-    DELETE FROM project_invitations
-    WHERE id = $1 AND invitee_id = $2
-    RETURNING project_id, invitee_id
-)
-INSERT INTO project_memberships (project_id, user_id, permission)
-SELECT project_id, invitee_id, 'read' FROM consumed
-RETURNING project_id
+    DELETE FROM project_invitations i
+    WHERE i.id = $1
+        AND i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $2)
+    RETURNING
+        project_id,
+        invitee_id)
+INSERT INTO project_memberships(project_id, user_id, permission)
+SELECT
+    project_id,
+    invitee_id,
+    'read'
+FROM
+    consumed
+RETURNING
+    project_id
 `
 
 type AcceptProjectInvitationParams struct {
-	ID        string
-	InviteeID string
+	ID      string
+	Subject string
 }
 
 func (q *Queries) AcceptProjectInvitation(ctx context.Context, arg AcceptProjectInvitationParams) (string, error) {
-	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.ID, arg.InviteeID)
+	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.ID, arg.Subject)
 	var project_id string
 	err := row.Scan(&project_id)
 	return project_id, err
 }
 
 const createProjectInvitation = `-- name: CreateProjectInvitation :one
-INSERT INTO project_invitations (id, project_id, invitee_id)
-SELECT $1::text, $2::text, $3::text
-WHERE NOT EXISTS (
-    SELECT 1 FROM project_memberships
-    WHERE project_id = $2 AND user_id = $3
-)
-ON CONFLICT (project_id, invitee_id) DO NOTHING
-RETURNING id
+INSERT INTO project_invitations(id, project_id, invitee_id)
+SELECT
+    $1::text,
+    $2::text,
+    $3::integer
+WHERE
+    NOT EXISTS (
+        SELECT
+            1
+        FROM
+            project_memberships
+        WHERE
+            project_id = $2
+            AND user_id = $3)
+ON CONFLICT (project_id,
+    invitee_id)
+    DO NOTHING
+RETURNING
+    id
 `
 
 type CreateProjectInvitationParams struct {
 	ID        string
 	ProjectID string
-	InviteeID string
+	InviteeID int32
 }
 
 func (q *Queries) CreateProjectInvitation(ctx context.Context, arg CreateProjectInvitationParams) (string, error) {
@@ -57,25 +76,34 @@ func (q *Queries) CreateProjectInvitation(ctx context.Context, arg CreateProject
 }
 
 const deleteProjectInvitation = `-- name: DeleteProjectInvitation :exec
-DELETE FROM project_invitations WHERE project_id = $1 AND invitee_id = $2
+DELETE FROM project_invitations
+WHERE project_invitations.project_id = $1
+    AND project_invitations.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $2)
 `
 
 type DeleteProjectInvitationParams struct {
 	ProjectID string
-	InviteeID string
+	Subject   string
 }
 
 func (q *Queries) DeleteProjectInvitation(ctx context.Context, arg DeleteProjectInvitationParams) error {
-	_, err := q.db.Exec(ctx, deleteProjectInvitation, arg.ProjectID, arg.InviteeID)
+	_, err := q.db.Exec(ctx, deleteProjectInvitation, arg.ProjectID, arg.Subject)
 	return err
 }
 
 const listProjectInvitations = `-- name: ListProjectInvitations :many
-SELECT i.id, i.project_id, p.name AS project_name
-FROM project_invitations i
-JOIN projects p ON p.id = i.project_id
-WHERE i.invitee_id = $1
-ORDER BY i.created_at DESC, i.id
+SELECT
+    i.id,
+    i.project_id,
+    p.name AS project_name
+FROM
+    project_invitations i
+    JOIN projects p ON p.id = i.project_id
+WHERE
+    i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $1)
+ORDER BY
+    i.created_at DESC,
+    i.id
 `
 
 type ListProjectInvitationsRow struct {
@@ -84,8 +112,8 @@ type ListProjectInvitationsRow struct {
 	ProjectName string
 }
 
-func (q *Queries) ListProjectInvitations(ctx context.Context, inviteeID string) ([]ListProjectInvitationsRow, error) {
-	rows, err := q.db.Query(ctx, listProjectInvitations, inviteeID)
+func (q *Queries) ListProjectInvitations(ctx context.Context, subject string) ([]ListProjectInvitationsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectInvitations, subject)
 	if err != nil {
 		return nil, err
 	}
@@ -105,32 +133,42 @@ func (q *Queries) ListProjectInvitations(ctx context.Context, inviteeID string) 
 }
 
 const lockProjectForInvitation = `-- name: LockProjectForInvitation :one
-SELECT p.id
-FROM projects p
-JOIN project_invitations i ON i.project_id = p.id
-WHERE i.id = $1 AND i.invitee_id = $2
-FOR NO KEY UPDATE OF p
+SELECT
+    p.id
+FROM
+    projects p
+    JOIN project_invitations i ON i.project_id = p.id
+WHERE
+    i.id = $1
+    AND i.invitee_id = (SELECT u.id FROM users u WHERE u.subject = $2)
+FOR NO KEY UPDATE
+    OF p
 `
 
 type LockProjectForInvitationParams struct {
-	ID        string
-	InviteeID string
+	ID      string
+	Subject string
 }
 
 func (q *Queries) LockProjectForInvitation(ctx context.Context, arg LockProjectForInvitationParams) (string, error) {
-	row := q.db.QueryRow(ctx, lockProjectForInvitation, arg.ID, arg.InviteeID)
+	row := q.db.QueryRow(ctx, lockProjectForInvitation, arg.ID, arg.Subject)
 	var id string
 	err := row.Scan(&id)
 	return id, err
 }
 
 const projectInviteeID = `-- name: ProjectInviteeID :one
-SELECT id FROM users WHERE username = $1
+SELECT
+    id
+FROM
+    users
+WHERE
+    username = $1
 `
 
-func (q *Queries) ProjectInviteeID(ctx context.Context, username string) (string, error) {
+func (q *Queries) ProjectInviteeID(ctx context.Context, username string) (int32, error) {
 	row := q.db.QueryRow(ctx, projectInviteeID, username)
-	var id string
+	var id int32
 	err := row.Scan(&id)
 	return id, err
 }

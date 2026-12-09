@@ -16,14 +16,10 @@ import (
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"github.com/zitadel/oidc/v3/pkg/op"
 
 	"github.com/oartemiy/synapse/internal/config"
-	db "github.com/oartemiy/synapse/internal/database/sqlc"
 	"github.com/oartemiy/synapse/internal/identity"
 )
 
@@ -49,8 +45,8 @@ type Provider struct {
 	issuer string
 }
 
-func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) (*Provider, error) {
-	store := &storage{pool: pool, q: db.New(pool), clients: make(map[string]client), mcpResource: cfg.MCPResource()}
+func NewWithRepository(ctx context.Context, repository Repository, cfg config.Config) (*Provider, error) {
+	store := &storage{repository: repository, clients: make(map[string]client), mcpResource: cfg.MCPResource()}
 	insecure := strings.HasPrefix(cfg.Issuer, "http://")
 	for _, registration := range cfg.Clients {
 		store.clients[registration.ID] = client{registration, insecure}
@@ -79,6 +75,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg config.Config) (*Provider,
 	return &Provider{Provider: p, store: store, issuer: cfg.Issuer}, nil
 }
 
+func (p *Provider) Purge(ctx context.Context) error {
+	return p.store.repository.Purge(ctx)
+}
+
 func (p *Provider) Discover(w http.ResponseWriter, r *http.Request) {
 	ctx := op.ContextWithIssuer(r.Context(), p.issuer)
 	document := op.CreateDiscoveryConfig(ctx, p.Provider, p.store)
@@ -103,14 +103,8 @@ func (p *Provider) LoginRequired(w http.ResponseWriter, r *http.Request, pending
 }
 
 func (p *Provider) Complete(ctx context.Context, id string, session identity.Session) (string, error) {
-	n, err := p.store.q.CompleteRequest(ctx, db.CompleteRequestParams{
-		BrowserID: browserID(ctx), RequestID: id, SessionID: session.ID,
-	})
-	if err != nil {
+	if err := p.store.repository.CompleteRequest(ctx, id, browserID(ctx), session.ID); err != nil {
 		return "", err
-	}
-	if n != 1 {
-		return "", pgx.ErrNoRows
 	}
 	return op.AuthCallbackURL(p.Provider)(op.ContextWithIssuer(ctx, p.issuer), id), nil
 }
@@ -200,8 +194,7 @@ func (s signingKey) Key() any                                  { return s.key }
 
 type storage struct {
 	mcpResource string
-	pool        *pgxpool.Pool
-	q           *db.Queries
+	repository  Repository
 	clients     map[string]client
 	signing     signingKey
 	public      signingKey
@@ -211,17 +204,17 @@ var _ op.Storage = (*storage)(nil)
 
 func (s *storage) initKeys(ctx context.Context) ([32]byte, error) {
 	var tokenKey [32]byte
-	keys, err := s.q.Keys(ctx)
-	if errors.Is(err, pgx.ErrNoRows) {
+	keys, err := s.repository.Keys(ctx)
+	if errors.Is(err, ErrNotFound) {
 		key, genErr := rsa.GenerateKey(rand.Reader, 2048)
 		if genErr != nil {
 			return tokenKey, genErr
 		}
 		rand.Read(tokenKey[:])
-		if err := s.q.StoreKeys(ctx, db.StoreKeysParams{SigningKey: x509.MarshalPKCS1PrivateKey(key), TokenKey: tokenKey[:]}); err != nil {
+		if err := s.repository.StoreKeys(ctx, KeyMaterial{SigningKey: x509.MarshalPKCS1PrivateKey(key), TokenKey: tokenKey[:]}); err != nil {
 			return tokenKey, err
 		}
-		keys, err = s.q.Keys(ctx)
+		keys, err = s.repository.Keys(ctx)
 	}
 	if err != nil {
 		return tokenKey, err
@@ -242,7 +235,7 @@ func (s *storage) SignatureAlgorithms(context.Context) ([]jose.SignatureAlgorith
 	return []jose.SignatureAlgorithm{jose.RS256}, nil
 }
 func (s *storage) KeySet(context.Context) ([]op.Key, error) { return []op.Key{s.public}, nil }
-func (s *storage) Health(ctx context.Context) error         { return s.pool.Ping(ctx) }
+func (s *storage) Health(ctx context.Context) error         { return s.repository.Health(ctx) }
 
 func (s *storage) GetClientByClientID(_ context.Context, id string) (op.Client, error) {
 	c, ok := s.clients[id]
@@ -305,9 +298,7 @@ func (s *storage) CreateAuthRequest(ctx context.Context, data *oidc.AuthRequest,
 	if err != nil {
 		return nil, err
 	}
-	err = s.q.CreateRequest(ctx, db.CreateRequestParams{
-		ID: id, BrowserID: browserID(ctx), Request: payload, ExpiresAt: identity.Timestamp(time.Now().Add(10 * time.Minute)),
-	})
+	err = s.repository.CreateRequest(ctx, id, browserID(ctx), payload, time.Now().Add(10*time.Minute))
 	return request, err
 }
 
@@ -317,22 +308,22 @@ func loadRequest(id, subject string, authTime time.Time, payload []byte) (*AuthR
 }
 
 func (s *storage) AuthRequestByID(ctx context.Context, id string) (op.AuthRequest, error) {
-	row, err := s.q.RequestByID(ctx, id)
+	row, err := s.repository.RequestByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if row.BrowserID != browserID(ctx) {
-		return nil, pgx.ErrNoRows
+		return nil, ErrNotFound
 	}
-	return loadRequest(row.ID, row.Subject, row.AuthenticatedAt.Time, row.Request)
+	return loadRequest(row.ID, row.Subject, row.AuthenticatedAt, row.Payload)
 }
 
 func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRequest, error) {
-	row, err := s.q.RequestByCode(ctx, pgtype.Text{String: identity.Digest(code), Valid: true})
+	row, err := s.repository.RequestByCode(ctx, identity.Digest(code))
 	if err != nil {
 		return nil, err
 	}
-	request, err := loadRequest(row.ID, row.Subject, row.AuthenticatedAt.Time, row.Request)
+	request, err := loadRequest(row.ID, row.Subject, row.AuthenticatedAt, row.Payload)
 	if err != nil {
 		return nil, err
 	}
@@ -343,17 +334,15 @@ func (s *storage) AuthRequestByCode(ctx context.Context, code string) (op.AuthRe
 }
 
 func (s *storage) SaveAuthCode(ctx context.Context, id, code string) error {
-	n, err := s.q.SaveCode(ctx, db.SaveCodeParams{
-		ID: id, CodeHash: pgtype.Text{String: identity.Digest(code), Valid: true}, BrowserID: browserID(ctx),
-	})
-	if err == nil && n != 1 {
+	err := s.repository.SaveCode(ctx, id, browserID(ctx), identity.Digest(code))
+	if errors.Is(err, ErrNotFound) {
 		return oidc.ErrInvalidGrant()
 	}
 	return err
 }
 
 func (s *storage) DeleteAuthRequest(ctx context.Context, id string) error {
-	return s.q.DeleteRequest(ctx, id)
+	return s.repository.DeleteRequest(ctx, id)
 }
 
 func (s *storage) CreateAccessToken(ctx context.Context, token op.TokenRequest) (string, time.Time, error) {
@@ -362,18 +351,19 @@ func (s *storage) CreateAccessToken(ctx context.Context, token op.TokenRequest) 
 		return "", time.Time{}, oidc.ErrUnsupportedGrantType()
 	}
 	id, expiry := identity.RandomToken(), time.Now().Add(5*time.Minute)
-	n, err := s.q.IssueAccessToken(ctx, db.IssueAccessTokenParams{
-		RequestID: r.GetID(), TokenID: id, ClientID: r.GetClientID(), Scopes: r.GetScopes(), ExpiresAt: identity.Timestamp(expiry), Resource: r.Resource,
+	err := s.repository.IssueAccessToken(ctx, TokenIssuance{
+		RequestID: r.GetID(), TokenID: id, ClientID: r.GetClientID(),
+		Scopes: r.GetScopes(), ExpiresAt: expiry, Resource: r.Resource,
 	})
-	if err == nil && n != 1 {
+	if errors.Is(err, ErrNotFound) {
 		return "", time.Time{}, oidc.ErrInvalidGrant()
 	}
 	return id, expiry, err
 }
 
 func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo, id, subject, _ string) error {
-	token, err := s.q.AccessToken(ctx, id)
-	if err != nil || token.UserID != subject || token.Resource != "" {
+	token, err := s.repository.AccessToken(ctx, id)
+	if err != nil || token.Subject != subject || token.Resource != "" {
 		return errors.New("invalid access token")
 	}
 	return s.SetUserinfoFromScopes(ctx, info, subject, token.ClientID, token.Scopes)
@@ -382,11 +372,11 @@ func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo,
 func (s *storage) SetUserinfoFromScopes(ctx context.Context, info *oidc.UserInfo, subject, _ string, scopes []string) error {
 	info.Subject = subject
 	if slices.Contains(scopes, oidc.ScopeProfile) {
-		user, err := s.q.User(ctx, subject)
+		username, err := s.repository.UsernameBySubject(ctx, subject)
 		if err != nil {
 			return err
 		}
-		info.PreferredUsername = user.Username
+		info.PreferredUsername = username
 	}
 	return nil
 }
@@ -396,8 +386,8 @@ func (s *storage) SetUserinfoFromRequest(ctx context.Context, info *oidc.UserInf
 }
 
 func (s *storage) SetIntrospectionFromToken(ctx context.Context, info *oidc.IntrospectionResponse, id, subject, clientID string) error {
-	token, err := s.q.AccessToken(ctx, id)
-	if err != nil || token.UserID != subject || token.ClientID != clientID {
+	token, err := s.repository.AccessToken(ctx, id)
+	if err != nil || token.Subject != subject || token.ClientID != clientID {
 		return errors.New("invalid access token")
 	}
 	info.Subject = subject
@@ -412,7 +402,7 @@ func (s *storage) SetIntrospectionFromToken(ctx context.Context, info *oidc.Intr
 }
 
 func (s *storage) RevokeToken(ctx context.Context, id, _, clientID string) *oidc.Error {
-	if err := s.q.RevokeToken(ctx, db.RevokeTokenParams{ID: id, ClientID: clientID}); err != nil {
+	if err := s.repository.RevokeToken(ctx, id, clientID); err != nil {
 		return oidc.ErrServerError()
 	}
 	return nil
