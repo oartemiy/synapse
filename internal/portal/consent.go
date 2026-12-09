@@ -17,13 +17,13 @@ func consentProof(browser, requestID, sessionID string) string {
 }
 
 func renderConsent(w http.ResponseWriter, pending *provider.AuthRequest, session identity.Session, browser string) {
-	page(w, http.StatusOK, "consent", pageData{
+	page(w, http.StatusOK, "consent", consentView{
 		User: session.User, ClientID: pending.GetClientID(), RequestID: pending.GetID(), CSRF: browser,
 		ConsentProof: consentProof(browser, pending.GetID(), session.ID),
 	})
 }
 
-func (p *Portal) consent(w http.ResponseWriter, r *http.Request) {
+func (p *handler) consent(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
 		return

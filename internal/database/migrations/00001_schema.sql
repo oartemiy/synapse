@@ -1,5 +1,7 @@
 -- +goose Up
 
+-- Initial schema for PostgreSQL 18.
+
 -- Accounts, portal roles and sessions.
 CREATE TABLE users (
     id uuid PRIMARY KEY DEFAULT uuidv7(),

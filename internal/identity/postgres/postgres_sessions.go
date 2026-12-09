@@ -1,4 +1,4 @@
-package identity
+package postgres
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/database"
 	db "github.com/oartemiy/synapse/internal/database/sqlc"
+	"github.com/oartemiy/synapse/internal/identity"
 )
 
 type postgresSessions struct {
@@ -18,7 +19,7 @@ type postgresSessions struct {
 	queries *db.Queries
 }
 
-var _ SessionRepository = (*postgresSessions)(nil)
+var _ identity.SessionRepository = (*postgresSessions)(nil)
 
 func (r *postgresSessions) Rotate(ctx context.Context, previousDigest, newDigest, userID string, expiresAt time.Time) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
@@ -34,16 +35,16 @@ func (r *postgresSessions) Rotate(ctx context.Context, previousDigest, newDigest
 	})
 }
 
-func (r *postgresSessions) Find(ctx context.Context, digest string) (Session, error) {
+func (r *postgresSessions) Find(ctx context.Context, digest string) (identity.Session, error) {
 	row, err := r.queries.Session(ctx, digest)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Session{}, ErrSessionNotFound
+		return identity.Session{}, identity.ErrSessionNotFound
 	}
 	if err != nil {
-		return Session{}, err
+		return identity.Session{}, err
 	}
-	return Session{
-		User: User{ID: database.FormatID(row.UserID), Username: row.Username, Role: acl.Role(row.Role)},
+	return identity.Session{
+		User: identity.User{ID: database.FormatID(row.UserID), Username: row.Username, Role: acl.Role(row.Role)},
 		ID:   digest, AuthenticatedAt: row.AuthenticatedAt.Time,
 	}, nil
 }

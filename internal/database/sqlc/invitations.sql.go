@@ -14,8 +14,8 @@ import (
 const acceptProjectInvitation = `-- name: AcceptProjectInvitation :one
 WITH consumed AS (
     DELETE FROM project_invitations i
-    WHERE i.id = $1
-        AND i.invitee_id = $2
+    WHERE i.id = $2
+        AND i.invitee_id = $3
     RETURNING
         project_id,
         invitee_id)
@@ -23,7 +23,7 @@ INSERT INTO project_memberships(project_id, user_id, permission)
 SELECT
     project_id,
     invitee_id,
-    'read'
+    $1
 FROM
     consumed
 RETURNING
@@ -31,12 +31,13 @@ RETURNING
 `
 
 type AcceptProjectInvitationParams struct {
-	ID        pgtype.UUID
-	InviteeID pgtype.UUID
+	Permission string
+	ID         pgtype.UUID
+	InviteeID  pgtype.UUID
 }
 
 func (q *Queries) AcceptProjectInvitation(ctx context.Context, arg AcceptProjectInvitationParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.ID, arg.InviteeID)
+	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.Permission, arg.ID, arg.InviteeID)
 	var project_id pgtype.UUID
 	err := row.Scan(&project_id)
 	return project_id, err

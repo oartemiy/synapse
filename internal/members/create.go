@@ -23,7 +23,7 @@ func NewCreator(accounts AccountCreator) Creator {
 }
 
 func CanCreate(actor acl.Principal) bool {
-	return acl.Allowed(actor, acl.CreateUser, "")
+	return acl.CanCreateUser(actor)
 }
 
 func (c Creator) Create(ctx context.Context, actor acl.Principal, username, password string) (identity.User, error) {

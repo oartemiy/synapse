@@ -63,17 +63,17 @@ func (p *Provider) exchangeResourceCode(w http.ResponseWriter, r *http.Request) 
 		op.RequestError(w, r, oidc.ErrUnsupportedGrantType(), nil)
 		return
 	}
-	tokenRequest, err := op.ParseAccessTokenRequest(r, p.Decoder())
+	tokenRequest, err := op.ParseAccessTokenRequest(r, p.protocol.Decoder())
 	if err != nil {
 		op.RequestError(w, r, err, nil)
 		return
 	}
-	request, client, err := op.ValidateAccessTokenRequest(ctx, tokenRequest, p)
+	request, client, err := op.ValidateAccessTokenRequest(ctx, tokenRequest, p.protocol)
 	if err != nil {
 		op.RequestError(w, r, err, nil)
 		return
 	}
-	access, _, validity, err := op.CreateAccessToken(ctx, request, client.AccessTokenType(), p, client, "")
+	access, _, validity, err := op.CreateAccessToken(ctx, request, client.AccessTokenType(), p.protocol, client, "")
 	if err != nil {
 		op.RequestError(w, r, err, nil)
 		return
@@ -91,7 +91,7 @@ func (p *Provider) exchangeResourceCode(w http.ResponseWriter, r *http.Request) 
 }
 
 func (p *Provider) ConsentRequired(w http.ResponseWriter, r *http.Request, pending *AuthRequest) {
-	op.AuthRequestError(w, r, pending, oidc.ErrInteractionRequired(), p.Provider)
+	op.AuthRequestError(w, r, pending, oidc.ErrInteractionRequired(), p.protocol)
 }
 
 func (p *Provider) Deny(w http.ResponseWriter, r *http.Request, pending *AuthRequest) {
@@ -101,10 +101,10 @@ func (p *Provider) Deny(w http.ResponseWriter, r *http.Request, pending *AuthReq
 		return
 	}
 	if err != nil {
-		op.AuthRequestError(w, r, pending, oidc.ErrServerError(), p.Provider)
+		op.AuthRequestError(w, r, pending, oidc.ErrServerError(), p.protocol)
 		return
 	}
-	op.AuthRequestError(w, r, pending, oidc.ErrAccessDenied(), p.Provider)
+	op.AuthRequestError(w, r, pending, oidc.ErrAccessDenied(), p.protocol)
 }
 
 var ErrInvalidResourceToken = errors.New("invalid resource access token")
@@ -120,7 +120,7 @@ func (p *Provider) ResourceGrant(ctx context.Context, bearer, resource string) (
 	if resource == "" || resource != p.store.mcpResource {
 		return ResourceGrant{}, ErrInvalidResourceToken
 	}
-	plain, err := p.Crypto().Decrypt(bearer)
+	plain, err := p.protocol.Crypto().Decrypt(bearer)
 	if err != nil {
 		return ResourceGrant{}, ErrInvalidResourceToken
 	}

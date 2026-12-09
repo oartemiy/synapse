@@ -16,12 +16,13 @@ import (
 	"golang.org/x/term"
 
 	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/database"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
-	"github.com/oartemiy/synapse/internal/portal"
+	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
+	projectpostgres "github.com/oartemiy/synapse/internal/projects/postgres"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
@@ -59,20 +60,20 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 	if len(args) == 2 {
-		return createAdmin(ctx, identity.New(pool, 0), args[1])
+		return createAdmin(ctx, identitypostgres.NewService(pool, 0), args[1])
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	ids := identity.New(pool, cfg.SessionTTL)
+	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
 	oidc, err := provider.New(startup, pool, cfg)
 	if err != nil {
 		return fmt.Errorf("configure OIDC provider: %w", err)
 	}
 	go purge(ctx, ids, oidc)
 	server := &http.Server{
-		Addr: cfg.Listen, Handler: portal.New(cfg, ids, members.NewCreator(ids), projects.New(pool), oidc),
+		Addr: cfg.Listen, Handler: app.NewHandler(cfg, ids, projects.NewWithRepository(projectpostgres.NewRepository(pool)), oidc),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}

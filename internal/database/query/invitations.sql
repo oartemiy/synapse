@@ -64,7 +64,7 @@ INSERT INTO project_memberships(project_id, user_id, permission)
 SELECT
     project_id,
     invitee_id,
-    'read'
+    sqlc.arg(permission)
 FROM
     consumed
 RETURNING

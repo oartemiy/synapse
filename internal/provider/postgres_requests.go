@@ -27,7 +27,7 @@ func (r *postgresRepository) RequestByID(ctx context.Context, id string) (Stored
 func (r *postgresRepository) RequestByCode(ctx context.Context, codeDigest string) (StoredRequest, error) {
 	row, err := r.queries.RequestByCode(ctx, pgtype.Text{String: codeDigest, Valid: true})
 	return StoredRequest{
-		ID: row.ID, BrowserID: row.BrowserID, Subject: database.FormatID(row.UserID), Payload: row.Request,
+		ID: row.ID, Subject: database.FormatID(row.UserID), Payload: row.Request,
 		AuthenticatedAt: row.AuthenticatedAt.Time,
 	}, lookupError(err)
 }

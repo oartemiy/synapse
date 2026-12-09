@@ -46,6 +46,11 @@ services:
       JUPYTERHUB_CLIENT_SECRET: "${JUPYTERHUB_CLIENT_SECRET:?set JUPYTERHUB_CLIENT_SECRET}"
     command: ["jupyterhub", "-f", "/etc/jupyterhub/jupyterhub_config.py"]
     working_dir: /srv/jupyterhub
+    healthcheck:
+      test: ["CMD", "python3", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/hub/health', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

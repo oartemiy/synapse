@@ -127,7 +127,6 @@ WHERE
 -- name: RequestByCode :one
 SELECT
   r.id,
-  r.browser_id,
   r.request,
   s.user_id,
   s.authenticated_at

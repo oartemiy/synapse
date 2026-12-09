@@ -6,14 +6,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/oartemiy/synapse/internal/identity"
+	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
+	projectpostgres "github.com/oartemiy/synapse/internal/projects/postgres"
 )
 
 func TestRepositoryTransactionRollback(t *testing.T) {
 	ctx := t.Context()
 	pool := testPool(t)
-	identities := identity.New(pool, time.Hour)
+	identities := identitypostgres.NewService(pool, time.Hour)
 
 	owner, err := identities.Register(ctx, "probe_owner", password)
 	if err != nil {
@@ -49,7 +50,7 @@ func TestRepositoryTransactionRollback(t *testing.T) {
 	})
 
 	t.Run("membership insertion failure keeps the invitation", func(t *testing.T) {
-		service := projects.New(pool)
+		service := projects.NewWithRepository(projectpostgres.NewRepository(pool))
 		project, err := service.Create(ctx, owner.Principal(), "Transaction test")
 		if err != nil {
 			t.Fatal(err)

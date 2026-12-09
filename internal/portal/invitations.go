@@ -7,7 +7,7 @@ import (
 	"github.com/oartemiy/synapse/internal/acl"
 )
 
-func (p *Portal) inviteAPI(w http.ResponseWriter, r *http.Request) {
+func (p *handler) inviteAPI(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
@@ -26,7 +26,7 @@ func (p *Portal) inviteAPI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, invitation)
 }
 
-func (p *Portal) listInvitationsAPI(w http.ResponseWriter, r *http.Request) {
+func (p *handler) listInvitationsAPI(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok {
 		return
@@ -39,7 +39,7 @@ func (p *Portal) listInvitationsAPI(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, invitations)
 }
 
-func (p *Portal) acceptInvitationAPI(w http.ResponseWriter, r *http.Request) {
+func (p *handler) acceptInvitationAPI(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
@@ -51,7 +51,7 @@ func (p *Portal) acceptInvitationAPI(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (p *Portal) projectsPage(w http.ResponseWriter, r *http.Request) {
+func (p *handler) projectsPage(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok {
 		return
@@ -67,10 +67,10 @@ func (p *Portal) projectsPage(w http.ResponseWriter, r *http.Request) {
 		projectError(w, err)
 		return
 	}
-	page(w, http.StatusOK, "projects", pageData{CSRF: p.browser(w, r), Projects: items, Invitations: invitations})
+	page(w, http.StatusOK, "projects", projectsView{CSRF: p.browser(w, r), Projects: items, Invitations: invitations})
 }
 
-func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
+func (p *handler) projectPage(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok {
 		return
@@ -81,13 +81,13 @@ func (p *Portal) projectPage(w http.ResponseWriter, r *http.Request) {
 		projectError(w, err)
 		return
 	}
-	page(w, http.StatusOK, "project", pageData{
+	page(w, http.StatusOK, "project", projectView{
 		CSRF: p.browser(w, r), Project: project, Invited: r.URL.Query().Get("invited") == "1",
-		CanInvite: acl.AllowedProject(actor, acl.InviteProjectMember, acl.ProjectAccess{OwnerID: project.OwnerID}),
+		CanInvite: acl.CanInviteProjectMember(actor, project.OwnerID),
 	})
 }
 
-func (p *Portal) createProjectForm(w http.ResponseWriter, r *http.Request) {
+func (p *handler) createProjectForm(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
 		return
@@ -100,7 +100,7 @@ func (p *Portal) createProjectForm(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+url.PathEscape(project.ID), http.StatusSeeOther)
 }
 
-func (p *Portal) inviteForm(w http.ResponseWriter, r *http.Request) {
+func (p *handler) inviteForm(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
 		return
@@ -113,7 +113,7 @@ func (p *Portal) inviteForm(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/projects/"+url.PathEscape(invitation.ProjectID)+"?invited=1", http.StatusSeeOther)
 }
 
-func (p *Portal) acceptInvitationForm(w http.ResponseWriter, r *http.Request) {
+func (p *handler) acceptInvitationForm(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
 		return

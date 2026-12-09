@@ -7,14 +7,12 @@ import (
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/members"
-	"github.com/oartemiy/synapse/internal/projectmcp"
 	"github.com/oartemiy/synapse/internal/projects"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
-func New(cfg config.Config, ids *identity.Service, memberCreator members.Creator, projectService *projects.Service, oidc *provider.Provider) http.Handler {
-	p := &Portal{cfg: cfg, ids: ids, members: memberCreator, projects: projectService, oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://")}
-	m := http.NewServeMux()
+func Register(m *http.ServeMux, cfg config.Config, ids *identity.Service, memberCreator members.Creator, projectService *projects.Service, oidc browserAuthorization) {
+	p := &handler{cfg: cfg, ids: ids, members: memberCreator, projects: projectService, oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://")}
 	m.HandleFunc("GET /{$}", p.home)
 	m.HandleFunc("GET /login", p.loginPage)
 	m.HandleFunc("POST /login", p.login)
@@ -36,20 +34,10 @@ func New(cfg config.Config, ids *identity.Service, memberCreator members.Creator
 	m.HandleFunc("POST /api/projects/{project}/invitations", p.inviteAPI)
 	m.HandleFunc("GET /api/project-invitations", p.listInvitationsAPI)
 	m.HandleFunc("POST /api/project-invitations/{invitation}/accept", p.acceptInvitationAPI)
-	m.HandleFunc("PUT /api/projects/{project}/members/{user}", p.assignProjectPermission)
+	m.HandleFunc("PUT /api/projects/{project}/members/{user}", p.updateProjectPermission)
 	m.HandleFunc("DELETE /api/projects/{project}/members/{user}", p.revokeProjectPermission)
 	m.HandleFunc("GET "+provider.LoginPath, p.authorize)
 	m.HandleFunc("POST /oidc/consent", p.consent)
-	m.HandleFunc("GET /authorize", p.protocolBrowser)
-	m.HandleFunc("GET "+provider.CallbackPath, p.protocolBrowser)
-	m.HandleFunc("GET /.well-known/openid-configuration", oidc.Discover)
-	m.Handle("GET /keys", oidc)
-	m.HandleFunc("POST /oauth/token", oidc.Exchange)
-	m.Handle("GET /userinfo", oidc)
-	m.Handle("POST /userinfo", oidc)
-	m.Handle("POST /revoke", oidc)
-	m.Handle("POST /oauth/introspect", oidc)
-	m.Handle("GET /ready", oidc)
-	projectmcp.Register(m, cfg, projectService, oidc.ResourceGrant, http.HandlerFunc(oidc.Discover))
-	return applyHTTPPolicy(cfg, m)
+	m.HandleFunc("GET /authorize", p.startAuthorization)
+	m.HandleFunc("GET "+provider.CallbackPath, p.authorizationCallback)
 }

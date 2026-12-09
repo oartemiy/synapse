@@ -312,7 +312,6 @@ func (q *Queries) PurgeTokens(ctx context.Context) error {
 const requestByCode = `-- name: RequestByCode :one
 SELECT
   r.id,
-  r.browser_id,
   r.request,
   s.user_id,
   s.authenticated_at
@@ -329,7 +328,6 @@ WHERE
 
 type RequestByCodeRow struct {
 	ID              string
-	BrowserID       string
 	Request         []byte
 	UserID          pgtype.UUID
 	AuthenticatedAt pgtype.Timestamptz
@@ -340,7 +338,6 @@ func (q *Queries) RequestByCode(ctx context.Context, codeHash pgtype.Text) (Requ
 	var i RequestByCodeRow
 	err := row.Scan(
 		&i.ID,
-		&i.BrowserID,
 		&i.Request,
 		&i.UserID,
 		&i.AuthenticatedAt,

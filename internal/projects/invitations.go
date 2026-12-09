@@ -23,13 +23,13 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 	}
 
 	var invitation Invitation
-	err := s.repository.WithinTransaction(ctx, func(tx ProjectTransaction) error {
+	err := s.repository.WithInvitationTransaction(ctx, func(tx InvitationTransaction) error {
 		// Serialize invitation creation, acceptance and revocation for this project.
 		project, err := tx.LockProject(ctx, projectID)
 		if err != nil {
 			return err
 		}
-		if !acl.AllowedProject(actor, acl.InviteProjectMember, acl.ProjectAccess{OwnerID: project.OwnerID}) {
+		if !acl.CanInviteProjectMember(actor, project.OwnerID) {
 			return ErrNotFound
 		}
 		if !identity.ValidUsername(username) {
@@ -49,7 +49,10 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 		invitation = Invitation{ID: id, ProjectID: project.ID, ProjectName: project.Name}
 		return nil
 	})
-	return invitation, err
+	if err != nil {
+		return Invitation{}, err
+	}
+	return invitation, nil
 }
 
 func (s *Service) ListInvitations(ctx context.Context, actor acl.Principal) ([]Invitation, error) {
@@ -61,5 +64,5 @@ func (s *Service) AcceptInvitation(ctx context.Context, actor acl.Principal, id 
 		return "", ErrNotFound
 	}
 
-	return s.repository.AcceptInvitation(ctx, id, actor.ID)
+	return s.repository.GrantMembershipFromInvitation(ctx, id, actor.ID, acl.ProjectRead)
 }

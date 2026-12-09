@@ -8,7 +8,7 @@ import (
 	"github.com/oartemiy/synapse/internal/projects"
 )
 
-func (p *Portal) listProjects(w http.ResponseWriter, r *http.Request) {
+func (p *handler) listProjects(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok {
 		return
@@ -21,7 +21,7 @@ func (p *Portal) listProjects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (p *Portal) getProject(w http.ResponseWriter, r *http.Request) {
+func (p *handler) getProject(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok {
 		return
@@ -34,7 +34,7 @@ func (p *Portal) getProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
+func (p *handler) createProject(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
@@ -54,7 +54,7 @@ func (p *Portal) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, result)
 }
 
-func (p *Portal) assignProjectPermission(w http.ResponseWriter, r *http.Request) {
+func (p *handler) updateProjectPermission(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
@@ -65,7 +65,7 @@ func (p *Portal) assignProjectPermission(w http.ResponseWriter, r *http.Request)
 	if !readJSON(w, r, &input) {
 		return
 	}
-	err := p.projects.AssignPermission(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"), input.Permission)
+	err := p.projects.UpdateMemberPermission(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"), input.Permission)
 	if err != nil {
 		projectError(w, err)
 		return
@@ -73,7 +73,7 @@ func (p *Portal) assignProjectPermission(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (p *Portal) revokeProjectPermission(w http.ResponseWriter, r *http.Request) {
+func (p *handler) revokeProjectPermission(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return

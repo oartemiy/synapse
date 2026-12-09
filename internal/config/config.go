@@ -27,7 +27,6 @@ type Client struct {
 type Config struct {
 	Issuer     string
 	Listen     string
-	Database   string
 	HubURL     string
 	HubLogout  string
 	SessionTTL time.Duration
@@ -46,10 +45,10 @@ func (c Config) MCPResource() string {
 func Load() (Config, error) {
 	c := Config{
 		Issuer: os.Getenv("SYNAPSE_ISSUER"), Listen: env("SYNAPSE_LISTEN", ":8080"),
-		Database: os.Getenv("DATABASE_URL"), HubURL: os.Getenv("SYNAPSE_HUB_URL"),
+		HubURL:    os.Getenv("SYNAPSE_HUB_URL"),
 		HubLogout: os.Getenv("SYNAPSE_HUB_LOGOUT_URL"),
 	}
-	if c.Database == "" || !validURL(c.Issuer, true) || !validURL(c.HubURL, false) ||
+	if os.Getenv("DATABASE_URL") == "" || !validURL(c.Issuer, true) || !validURL(c.HubURL, false) ||
 		(c.HubLogout != "" && !validURL(c.HubLogout, false)) {
 		return c, errors.New("set DATABASE_URL and valid SYNAPSE_ISSUER, SYNAPSE_HUB_URL and optional SYNAPSE_HUB_LOGOUT_URL")
 	}

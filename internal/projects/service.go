@@ -32,7 +32,7 @@ func NewWithRepository(repository Repository) *Service {
 }
 
 func (s *Service) Create(ctx context.Context, actor acl.Principal, name string) (Project, error) {
-	if !acl.AllowedProject(actor, acl.CreateProject, acl.ProjectAccess{}) {
+	if !acl.CanCreateProject(actor) {
 		return Project{}, ErrForbidden
 	}
 	name = strings.TrimSpace(name)
@@ -49,7 +49,7 @@ func (s *Service) List(ctx context.Context, actor acl.Principal) ([]Project, err
 	}
 	visible := make([]Project, 0, len(rows))
 	for _, row := range rows {
-		if canRead(actor, row.OwnerID, row.Permission) {
+		if acl.CanReadProject(actor, row.OwnerID, row.Permission) {
 			visible = append(visible, row.Project)
 		}
 	}
@@ -64,44 +64,28 @@ func (s *Service) Get(ctx context.Context, actor acl.Principal, id string) (Proj
 	if err != nil {
 		return Project{}, err
 	}
-	if !canRead(actor, row.OwnerID, row.Permission) {
+	if !acl.CanReadProject(actor, row.OwnerID, row.Permission) {
 		return Project{}, ErrNotFound
 	}
 	return row.Project, nil
 }
 
-func canRead(actor acl.Principal, ownerID string, permission acl.ProjectPermission) bool {
-	return acl.AllowedProject(actor, acl.ReadProject, acl.ProjectAccess{
-		OwnerID: ownerID, Permission: permission,
-	})
-}
-
-func (s *Service) AssignPermission(ctx context.Context, actor acl.Principal, projectID, userID string, permission acl.ProjectPermission) error {
-	if !acl.AllowedProject(actor, acl.AssignProjectPermission, acl.ProjectAccess{TargetUserID: userID}) {
+func (s *Service) UpdateMemberPermission(ctx context.Context, actor acl.Principal, projectID, userID string, permission acl.ProjectPermission) error {
+	if !acl.CanUpdateProjectPermission(actor, userID) {
 		return ErrForbidden
 	}
 	if permission != acl.ProjectRead || strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	return s.repository.UpdatePermission(ctx, projectID, userID, permission)
+	return s.repository.UpdateMemberPermission(ctx, projectID, userID, permission)
 }
 
 func (s *Service) RevokePermission(ctx context.Context, actor acl.Principal, projectID, userID string) error {
-	if !acl.AllowedProject(actor, acl.RevokeProjectPermission, acl.ProjectAccess{TargetUserID: userID}) {
+	if !acl.CanRevokeProjectAccess(actor) {
 		return ErrForbidden
 	}
 	if strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	return s.repository.WithinTransaction(ctx, func(tx ProjectTransaction) error {
-		if _, err := tx.LockProject(ctx, projectID); errors.Is(err, ErrNotFound) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		if err := tx.DeleteInvitation(ctx, projectID, userID); err != nil {
-			return err
-		}
-		return tx.DeleteMembership(ctx, projectID, userID)
-	})
+	return s.repository.RevokeAccess(ctx, projectID, userID)
 }

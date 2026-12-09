@@ -11,18 +11,19 @@ import (
 	"time"
 
 	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
-	"github.com/oartemiy/synapse/internal/portal"
+	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
+	projectpostgres "github.com/oartemiy/synapse/internal/projects/postgres"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
 func TestRegistrationAndInvitations(t *testing.T) {
 	pool := testPool(t)
 	cfg := config.Config{Issuer: issuer, SessionTTL: time.Hour}
-	ids := identity.New(pool, cfg.SessionTTL)
+	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
 	if _, err := ids.Create(t.Context(), "admin", password, acl.Admin); err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +31,7 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := portal.New(cfg, ids, members.NewCreator(ids), projects.New(pool), protocol)
+	handler := app.NewHandler(cfg, ids, projects.NewWithRepository(projectpostgres.NewRepository(pool)), protocol)
 	owner, recipient, other, admin := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
 	csrf := func(b *browser) string { return b.cookies["__Host-synapse_browser"].Value }
 	form := func(b *browser, path string, values url.Values) *httptest.ResponseRecorder {

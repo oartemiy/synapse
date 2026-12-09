@@ -12,17 +12,17 @@ Synapse — портал научной группы. Пользователи �
   printf 'POSTGRES_PASSWORD=%s\nJUPYTERHUB_CLIENT_SECRET=%s\n' \
     "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > deployments/.env
 )
-docker compose --env-file deployments/.env -f deployments/compose.yaml up --build -d
+docker compose --env-file deployments/.env -f deployments/compose.yaml up --build -d --wait
 ```
 
 Сгенерируйте `deployments/.env` один раз. Docker Compose хранит PostgreSQL и состояние JupyterHub в именованных томах. Миграции goose применяются при запуске портала.
 
-Схема с UUIDv7 требует пустой БД при переходе с версии, где идентификаторы пользователей, проектов или приглашений хранились в других типах. Запустите отдельный проект Compose с новыми томами. Остановите прежний стенд командой `docker compose --env-file deployments/.env -f deployments/compose.yaml down` и добавьте `-p synapse-fresh` к командам Compose для нового стенда, чтобы запустить новый стенд с отдельными томами.
+Для первого запуска используйте чистую PostgreSQL 18. Миграция `00001_schema.sql` создаёт полную базовую схему. Если у вас остался том от стенда со старой схемой, запустите новый проект Compose с отдельными томами через `-p synapse-fresh`.
 
 1. Откройте [портал](http://portal.localhost:8080/) и нажмите **Create an account**. Зарегистрируйте две учётные записи в отдельных сессиях браузера. Имя начинается со строчной латинской буквы и содержит от 3 до 32 строчных латинских букв, цифр или знаков подчёркивания. Пароль должен содержать от 12 до 128 байт.
 2. Войдите под первой учётной записью, откройте **Projects**, создайте проект и отправьте приглашение по имени второго пользователя.
 3. Войдите под второй учётной записью в независимой сессии браузера. Приглашение появится в **Projects → Invitations**. Примите его. Портал откроет проект и добавит его в список доступных.
-4. На странице профиля нажмите **Open JupyterHub**. Откроется [Hub Home](http://hub.localhost:8000/hub/home). Hub использует имя `u_<sub>`, где `sub` совпадает с **Account ID** на странице портала. Этот же идентификатор хранится в `users.id` как UUIDv7. Портал передаёт его строкой из 32 символов без дефисов. Повторный ввод пароля не требуется.
+4. На странице профиля нажмите **Open JupyterHub**. Откроется [Hub Home](http://hub.localhost:8000/hub/home). Hub использует имя `u_<sub>`, где `sub` совпадает с **Account ID** на странице портала. Этот же идентификатор хранится в `users.id` как UUID. Для новых учётных записей PostgreSQL генерирует UUIDv7. Портал передаёт идентификатор строкой из 32 символов без дефисов. Повторный ввод пароля не требуется.
 
 Локальный стенд слушает только loopback. Используйте адреса из инструкции, чтобы браузер, портал и Hub видели одинаковый issuer. Chromium разрешает имена `.localhost` в loopback, а для Hub имя `portal.localhost` задано как DNS-алиас в сети Compose. Callback зарегистрирован как `http://hub.localhost:8000/hub/oauth_callback`.
 
@@ -42,6 +42,7 @@ curl -fsS http://portal.localhost:8080/keys > /tmp/synapse-jwks-before.json
 docker compose --env-file deployments/.env -f deployments/compose.yaml restart db
 docker compose --env-file deployments/.env -f deployments/compose.yaml up -d --wait db
 docker compose --env-file deployments/.env -f deployments/compose.yaml restart portal hub
+docker compose --env-file deployments/.env -f deployments/compose.yaml up -d --wait
 curl --retry 20 --retry-connrefused --retry-delay 1 -fsS \
   http://portal.localhost:8080/ready > /dev/null
 curl -fsS http://portal.localhost:8080/keys | diff /tmp/synapse-jwks-before.json -

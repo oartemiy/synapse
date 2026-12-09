@@ -6,11 +6,12 @@ import (
 	"time"
 
 	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
-	"github.com/oartemiy/synapse/internal/portal"
+	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
+	projectpostgres "github.com/oartemiy/synapse/internal/projects/postgres"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
@@ -20,7 +21,7 @@ func TestProjectAccess(t *testing.T) {
 		Issuer: issuer, SessionTTL: time.Hour,
 		Clients: []config.Client{{ID: "public", RedirectURIs: []string{callback}}},
 	}
-	ids := identity.New(pool, cfg.SessionTTL)
+	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
 	createUser := func(name string, role acl.Role) identity.User {
 		t.Helper()
 		user, err := ids.Create(t.Context(), name, password, role)
@@ -36,8 +37,8 @@ func TestProjectAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := projects.New(pool)
-	handler := portal.New(cfg, ids, members.NewCreator(ids), service, protocol)
+	service := projects.NewWithRepository(projectpostgres.NewRepository(pool))
+	handler := app.NewHandler(cfg, ids, service, protocol)
 	anonymous, owner, reader, admin := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
 	owner.login(t, ownerAccount.Username)
 	reader.login(t, readerAccount.Username)

@@ -18,12 +18,13 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/database"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
-	"github.com/oartemiy/synapse/internal/portal"
+	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
+	projectpostgres "github.com/oartemiy/synapse/internal/projects/postgres"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
@@ -145,7 +146,7 @@ func TestPortalOIDC(t *testing.T) {
 	cfg := config.Config{Issuer: issuer, HubURL: "https://hub.example.test/hub/home", SessionTTL: time.Hour,
 		Clients: []config.Client{{ID: "public", RedirectURIs: []string{callback}}},
 	}
-	ids := identity.New(pool, cfg.SessionTTL)
+	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
 	if _, err := ids.Create(t.Context(), "admin", password, acl.Admin); err != nil {
 		t.Fatal(err)
 	}
@@ -155,8 +156,8 @@ func TestPortalOIDC(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		identities := identity.New(pool, cfg.SessionTTL)
-		return portal.New(cfg, identities, members.NewCreator(identities), projects.New(pool), p)
+		identities := identitypostgres.NewService(pool, cfg.SessionTTL)
+		return app.NewHandler(cfg, identities, projects.NewWithRepository(projectpostgres.NewRepository(pool)), p)
 	}
 	handler := makeHandler()
 	anonymous, admin, member := newBrowser(handler), newBrowser(handler), newBrowser(handler)

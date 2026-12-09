@@ -5,7 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,12 +14,22 @@ import (
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/projects"
-	"github.com/oartemiy/synapse/internal/provider"
 )
 
 type ProjectLister interface {
 	List(ctx context.Context, actor acl.Principal) ([]projects.Project, error)
 }
+
+var ErrInvalidToken = errors.New("invalid resource access token")
+
+type ResourceGrant struct {
+	Actor      acl.Principal
+	ClientID   string
+	Scopes     []string
+	Expiration time.Time
+}
+
+type TokenVerifier func(context.Context, string, string) (ResourceGrant, error)
 
 type projectList struct {
 	Projects []projects.Project `json:"projects"`
@@ -29,7 +39,7 @@ func Register(
 	mux *http.ServeMux,
 	cfg config.Config,
 	projectLister ProjectLister,
-	verifyResourceToken func(context.Context, string, string) (provider.ResourceGrant, error),
+	verifyResourceToken TokenVerifier,
 	discovery http.Handler,
 ) {
 	resource := cfg.MCPResource()
@@ -68,12 +78,12 @@ func Register(
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{
 			Stateless: true, JSONResponse: true,
-			// The exact issuer host check below also handles loopback reverse proxies and *.localhost.
+			// The application HTTP policy validates the issuer host, including for *.localhost.
 			DisableLocalhostProtection: true,
 		})
 	verify := func(ctx context.Context, bearer string, _ *http.Request) (*auth.TokenInfo, error) {
 		grant, err := verifyResourceToken(ctx, bearer, resource)
-		if errors.Is(err, provider.ErrInvalidResourceToken) {
+		if errors.Is(err, ErrInvalidToken) {
 			return nil, auth.ErrInvalidToken
 		}
 		if err != nil {
@@ -88,12 +98,7 @@ func Register(
 	protected := auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: cfg.Issuer + config.MCPMetadataPath, Scopes: metadata.ScopesSupported,
 	})(handler)
-	_, host, _ := strings.Cut(cfg.Issuer, "://")
 	mux.HandleFunc(config.MCPPath, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.EqualFold(r.Host, host) {
-			http.Error(w, "Unrecognized host", http.StatusMisdirectedRequest)
-			return
-		}
 		if origin := r.Header.Get("Origin"); origin != "" && origin != cfg.Issuer {
 			http.Error(w, "Forbidden origin", http.StatusForbidden)
 			return

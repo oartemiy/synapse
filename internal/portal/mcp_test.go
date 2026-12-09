@@ -17,11 +17,12 @@ import (
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
-	"github.com/oartemiy/synapse/internal/portal"
+	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
+	projectpostgres "github.com/oartemiy/synapse/internal/projects/postgres"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
@@ -79,7 +80,7 @@ func TestMCPProjects(t *testing.T) {
 			{ID: "hub", Secret: hubSecret, RedirectURIs: []string{callback}},
 		},
 	}
-	ids := identity.New(pool, cfg.SessionTTL)
+	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
 	account := func(name string, role acl.Role) identity.User {
 		t.Helper()
 		user, err := ids.Create(t.Context(), name, password, role)
@@ -91,7 +92,7 @@ func TestMCPProjects(t *testing.T) {
 	ownerAccount := account("owner", acl.Member)
 	readerAccount := account("reader", acl.Member)
 	adminAccount := account("admin", acl.Admin)
-	service := projects.New(pool)
+	service := projects.NewWithRepository(projectpostgres.NewRepository(pool))
 	shared, err := service.Create(t.Context(), ownerAccount.Principal(), "Shared research")
 	if err != nil {
 		t.Fatal(err)
@@ -108,11 +109,11 @@ func TestMCPProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := portal.New(cfg, ids, members.NewCreator(ids), service, protocol)
+	synapseHandler := app.NewHandler(cfg, ids, service, protocol)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A local reverse proxy preserves the canonical Host while connecting over loopback.
 		addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
-		app.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, addr)))
+		synapseHandler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, addr)))
 	})
 	owner, reader, client := newBrowser(handler), newBrowser(handler), newBrowser(handler)
 	owner.login(t, ownerAccount.Username)
