@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"crypto/subtle"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -255,39 +254,8 @@ func (s *storage) AuthorizeClientIDSecret(_ context.Context, id, secret string) 
 
 func (s *storage) CreateAuthRequest(ctx context.Context, data *oidc.AuthRequest, _ string) (op.AuthRequest, error) {
 	resource := requestedResource(ctx)
-	registration := s.clients[data.ClientID]
-	if registration.MCP {
-		if resource == "" || resource != s.mcpResource {
-			return nil, oidc.ErrInvalidTarget()
-		}
-		if len(data.Scopes) != 1 || data.Scopes[0] != config.ProjectsReadScope {
-			return nil, oidc.ErrInvalidScope()
-		}
-		if data.MaxAge != nil {
-			return nil, oidc.ErrInvalidRequest().WithDescription("max_age is unavailable for this OAuth client")
-		}
-	} else {
-		if resource != "" {
-			return nil, oidc.ErrInvalidTarget()
-		}
-		if !slices.Contains(data.Scopes, oidc.ScopeOpenID) ||
-			slices.ContainsFunc(data.Scopes, func(scope string) bool { return scope != oidc.ScopeOpenID && scope != oidc.ScopeProfile }) {
-			return nil, oidc.ErrInvalidScope()
-		}
-	}
-	for _, prompt := range data.Prompt {
-		if prompt != oidc.PromptNone && prompt != oidc.PromptLogin {
-			return nil, oidc.ErrInvalidRequest().WithDescription("unsupported prompt")
-		}
-	}
-	if data.IDTokenHint != "" || (data.ResponseMode != "" && data.ResponseMode != oidc.ResponseModeQuery) {
-		return nil, oidc.ErrInvalidRequest().WithDescription("unsupported authorization parameters")
-	}
-	if data.CodeChallenge != "" || data.CodeChallengeMethod != "" || (registration.MCP || registration.Secret == "") {
-		decoded, err := base64.RawURLEncoding.Strict().DecodeString(data.CodeChallenge)
-		if err != nil || len(decoded) != 32 || data.CodeChallengeMethod != oidc.CodeChallengeMethodS256 {
-			return nil, oidc.ErrInvalidRequest().WithDescription("a valid PKCE S256 challenge is required")
-		}
+	if err := validateAuthRequest(data, s.clients[data.ClientID].Client, resource, s.mcpResource); err != nil {
+		return nil, err
 	}
 	if browserID(ctx) == "" {
 		return nil, oidc.ErrInvalidRequest()

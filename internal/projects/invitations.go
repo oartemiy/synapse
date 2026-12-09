@@ -61,14 +61,5 @@ func (s *Service) AcceptInvitation(ctx context.Context, actor acl.Principal, id 
 		return "", ErrNotFound
 	}
 
-	var projectID string
-	err := s.repository.WithinTransaction(ctx, func(tx ProjectTransaction) error {
-		if err := tx.LockProjectForInvitation(ctx, id, actor.ID); err != nil {
-			return err
-		}
-		var err error
-		projectID, err = tx.AcceptInvitation(ctx, id, actor.ID)
-		return err
-	})
-	return projectID, err
+	return s.repository.AcceptInvitation(ctx, id, actor.ID)
 }

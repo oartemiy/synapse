@@ -17,11 +17,21 @@ import (
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
+type ProjectLister interface {
+	List(ctx context.Context, actor acl.Principal) ([]projects.Project, error)
+}
+
 type projectList struct {
 	Projects []projects.Project `json:"projects"`
 }
 
-func Register(mux *http.ServeMux, cfg config.Config, oidc *provider.Provider, projectService *projects.Service) {
+func Register(
+	mux *http.ServeMux,
+	cfg config.Config,
+	projectLister ProjectLister,
+	verifyResourceToken func(context.Context, string, string) (provider.ResourceGrant, error),
+	discovery http.Handler,
+) {
 	resource := cfg.MCPResource()
 	if resource == "" {
 		return
@@ -32,7 +42,7 @@ func Register(mux *http.ServeMux, cfg config.Config, oidc *provider.Provider, pr
 		ResourceName: "Synapse projects",
 	}
 	mux.Handle(config.MCPMetadataPath, auth.ProtectedResourceMetadataHandler(metadata))
-	mux.HandleFunc("GET /.well-known/oauth-authorization-server", oidc.Discover)
+	mux.Handle("GET /.well-known/oauth-authorization-server", discovery)
 
 	server := mcp.NewServer(&mcp.Implementation{Name: "synapse", Version: "0.1.0"}, nil)
 	mcp.AddTool(server, &mcp.Tool{
@@ -46,7 +56,7 @@ func Register(mux *http.ServeMux, cfg config.Config, oidc *provider.Provider, pr
 		if !ok {
 			return nil, projectList{}, errors.New("authentication required")
 		}
-		items, err := projectService.List(ctx, actor)
+		items, err := projectLister.List(ctx, actor)
 		if err != nil {
 			slog.ErrorContext(ctx, "MCP project list unavailable")
 			return nil, projectList{}, errors.New("projects unavailable")
@@ -62,7 +72,7 @@ func Register(mux *http.ServeMux, cfg config.Config, oidc *provider.Provider, pr
 			DisableLocalhostProtection: true,
 		})
 	verify := func(ctx context.Context, bearer string, _ *http.Request) (*auth.TokenInfo, error) {
-		grant, err := oidc.ResourceGrant(ctx, bearer, resource)
+		grant, err := verifyResourceToken(ctx, bearer, resource)
 		if errors.Is(err, provider.ErrInvalidResourceToken) {
 			return nil, auth.ErrInvalidToken
 		}
