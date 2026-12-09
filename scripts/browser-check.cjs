@@ -1,25 +1,15 @@
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { chromium } = require('playwright');
+const { register, login } = require('./browser-auth.cjs');
 
 const portal = 'http://portal.localhost:8080';
 const hub = 'http://hub.localhost:8000';
-const admin = process.env.SYNAPSE_DEMO_ADMIN || 'admin';
-const adminPassword = process.env.SYNAPSE_DEMO_ADMIN_PASSWORD;
 const suffix = randomBytes(5).toString('hex');
 const memberPassword = randomBytes(20).toString('hex');
 
 function requireStatus(response, expected) {
   assert.equal(response.status(), expected, 'unexpected HTTP status');
-}
-
-async function login(page, username, password) {
-  await page.goto(portal);
-  await page.getByLabel('Username', { exact: true }).fill(username);
-  await page.getByLabel('Password', { exact: true }).fill(password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.waitForURL(portal + '/');
-  await page.getByRole('heading', { name: username, exact: true }).waitFor();
 }
 
 async function checkHub(page, subject) {
@@ -29,27 +19,18 @@ async function checkHub(page, subject) {
 }
 
 async function run() {
-  assert.ok(adminPassword, 'set SYNAPSE_DEMO_ADMIN_PASSWORD using a silent prompt');
   const channel = process.env.SYNAPSE_BROWSER_CHANNEL;
   const browser = await chromium.launch(channel ? { channel } : {});
   try {
-    const adminPage = await browser.newPage();
-    await login(adminPage, admin, adminPassword);
     const members = [`member_a_${suffix}`, `member_b_${suffix}`];
-    for (const username of members) {
-      await adminPage.getByLabel('Member username').fill(username);
-      await adminPage.getByLabel('Member password').fill(memberPassword);
-      await adminPage.getByRole('button', { name: 'Create member' }).click();
-      await adminPage.getByRole('status').getByText(`Member ${username} created.`).waitFor();
-    }
-    console.log('OK administrator created two participants');
-
     const pages = [];
     const profiles = [];
     for (const username of members) {
       const page = await browser.newPage(); // Each new page uses its own browser context.
       requireStatus(await page.request.get(portal + '/api/me'), 401);
-      await login(page, username, memberPassword);
+      await register(page, portal, username, memberPassword);
+      requireStatus(await page.request.get(portal + '/api/me'), 401);
+      await login(page, portal, username, memberPassword);
       const response = await page.request.get(portal + '/api/me');
       requireStatus(response, 200);
       const profile = await response.json();
@@ -64,7 +45,7 @@ async function run() {
       profiles.push(profile);
     }
     assert.notEqual(profiles[0].id, profiles[1].id);
-    console.log('OK Chrome SSO reached Hub Home as two different subjects in independent contexts');
+    console.log('OK two participants registered independently and reached Hub Home without a second password');
 
     const [first, second] = pages;
     const saved = (await first.context().cookies(portal)).find(cookie => cookie.name === 'synapse_session');

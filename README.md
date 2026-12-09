@@ -13,14 +13,13 @@ Synapse — портал научной группы. Пользователи �
     "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > deployments/.env
 )
 docker compose --env-file deployments/.env -f deployments/compose.yaml up --build -d
-docker compose --env-file deployments/.env -f deployments/compose.yaml exec portal synapse create-admin admin
 ```
 
-Сгенерируйте `deployments/.env` один раз. Docker Compose хранит PostgreSQL и состояние JupyterHub в именованных томах. Миграции goose применяются при запуске портала и перед `create-admin`. Пароль администратора вводится дважды в интерактивном терминале без эха. Используйте пароль длиной от 12 до 128 байт.
+Сгенерируйте `deployments/.env` один раз. Docker Compose хранит PostgreSQL и состояние JupyterHub в именованных томах. Миграции goose применяются при запуске портала.
 
-При переходе с PostgreSQL 16 Compose создаёт новый том `postgres18`. Для запуска с чистой БД и новым томом JupyterHub используйте отдельный проект Compose. Остановите прежний стенд командой `docker compose --env-file deployments/.env -f deployments/compose.yaml down` и добавьте `-p synapse-fresh` к обеим командам Compose выше, чтобы запустить новый стенд с отдельными томами.
+При переходе с PostgreSQL 16 Compose создаёт новый том `postgres18`. Для запуска с чистой БД и новым томом JupyterHub используйте отдельный проект Compose. Остановите прежний стенд командой `docker compose --env-file deployments/.env -f deployments/compose.yaml down` и добавьте `-p synapse-fresh` к командам Compose для нового стенда, чтобы запустить новый стенд с отдельными томами.
 
-1. Откройте [портал](http://portal.localhost:8080/) и нажмите **Create an account**. Создайте две отдельные учётные записи. Имя начинается со строчной латинской буквы и содержит от 3 до 32 строчных латинских букв, цифр или знаков подчёркивания.
+1. Откройте [портал](http://portal.localhost:8080/) и нажмите **Create an account**. Зарегистрируйте две учётные записи в отдельных сессиях браузера. Имя начинается со строчной латинской буквы и содержит от 3 до 32 строчных латинских букв, цифр или знаков подчёркивания. Пароль должен содержать от 12 до 128 байт.
 2. Войдите под первой учётной записью, откройте **Projects**, создайте проект и отправьте приглашение по имени второго пользователя.
 3. Войдите под второй учётной записью в независимой сессии браузера. Приглашение появится в **Projects → Invitations**. Примите его. Портал откроет проект и добавит его в список доступных.
 4. На странице профиля нажмите **Open JupyterHub**. Откроется [Hub Home](http://hub.localhost:8000/hub/home). Hub использует имя `u_<sub>`, где `sub` совпадает с **Account ID** на странице портала. Повторный ввод пароля не требуется.
@@ -66,21 +65,16 @@ docker stop synapse-test-db
 
 ### Chromium и JupyterHub
 
-С запущенным стендом и созданным администратором запустите в Bash. Тестовые участники получают случайные имена и остаются в базе до удаления тестового тома.
+Запустите проверку с работающим стендом. Два участника самостоятельно регистрируются через форму портала. Тестовые учётные записи остаются в базе до удаления тестового тома.
 
 ```bash
 browser_deps="$(mktemp -d)"
 npm install --prefix "$browser_deps" playwright@1.56.1
 "$browser_deps/node_modules/.bin/playwright" install chromium
-read -rsp 'Пароль администратора Synapse: ' SYNAPSE_DEMO_ADMIN_PASSWORD
-printf '\n'
-NODE_PATH="$browser_deps/node_modules" \
-  SYNAPSE_DEMO_ADMIN_PASSWORD="$SYNAPSE_DEMO_ADMIN_PASSWORD" \
-  node scripts/browser-check.cjs
-unset SYNAPSE_DEMO_ADMIN_PASSWORD
+NODE_PATH="$browser_deps/node_modules" node scripts/browser-check.cjs
 ```
 
-При установленном Chrome можно задать `SYNAPSE_BROWSER_CHANNEL=chrome` вместо установки Chromium. Для другого имени администратора задайте `SYNAPSE_DEMO_ADMIN`.
+При установленном Chrome можно задать `SYNAPSE_BROWSER_CHANNEL=chrome` вместо установки Chromium.
 
 ### MCP и общий доступ к проектам
 
@@ -108,7 +102,11 @@ SYNAPSE_TEST_DATABASE_URL='postgres://synapse:test-only@127.0.0.1:55432/synapse?
 
 Тест проводит двух пользователей через OAuth, проверяет согласие, привязку токена к ресурсу, scope и однократность кода. Он сравнивает результаты REST и MCP, проверяет запрет для токена Hub, отзыв членства и выход из портала.
 
-Отдельный сценарий проверяет тот же поток через Chrome и локальный MCP-клиент на запущенном стенде. Установите Node.js и Playwright по инструкции из раздела «Chromium и JupyterHub». Стандартный callback должен быть свободен на порту 8765.
+Отдельный сценарий проверяет тот же поток через Chrome и локальный MCP-клиент на запущенном стенде. Установите Node.js и Playwright по инструкции из раздела «Chromium и JupyterHub». Стандартный callback должен быть свободен на порту 8765. Для проверки отзыва членства подготовьте администратора. Пароль вводится дважды в интерактивном терминале без эха.
+
+```sh
+docker compose --env-file deployments/.env -f deployments/compose.yaml exec portal synapse create-admin admin
+```
 
 ```bash
 read -rsp 'Пароль администратора Synapse: ' SYNAPSE_DEMO_ADMIN_PASSWORD
@@ -119,7 +117,7 @@ NODE_PATH="$browser_deps/node_modules" \
 unset SYNAPSE_DEMO_ADMIN_PASSWORD
 ```
 
-Скрипт создаёт двух тестовых пользователей и два проекта, проверяет браузерное согласие и сравнивает ответы MCP с REST до принятия приглашения и после. Затем он проверяет отзыв членства с тем же токеном и отзыв токена после выхода. Тестовые записи остаются в базе. Для запуска с установленным Chrome задайте `SYNAPSE_BROWSER_CHANNEL=chrome`, для другого имени администратора — `SYNAPSE_DEMO_ADMIN`.
+Два тестовых участника регистрируются самостоятельно. Скрипт создаёт два проекта, проверяет браузерное согласие и сравнивает ответы MCP с REST до принятия приглашения и после. Затем он проверяет отзыв членства с тем же токеном и отзыв токена после выхода. Тестовые записи остаются в базе. Для запуска с установленным Chrome задайте `SYNAPSE_BROWSER_CHANNEL=chrome`, для другого имени администратора — `SYNAPSE_DEMO_ADMIN`.
 
 Регистрация MCP-клиентов статическая. Добавьте запись с `"mcp":true` в `SYNAPSE_OIDC_CLIENTS`. Этот флаг разрешает запрашивать токен для единственного ресурса `<issuer>/mcp` со scope `projects:read`. Без таких записей маршрут MCP отключён.
 

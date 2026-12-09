@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { createHash, randomBytes } = require('node:crypto');
 const { createServer, request } = require('node:http');
 const { chromium } = require('playwright');
+const { register, login } = require('./browser-auth.cjs');
 
 const issuer = 'http://portal.localhost:8080';
 const resource = issuer + '/mcp';
@@ -12,14 +13,6 @@ const admin = process.env.SYNAPSE_DEMO_ADMIN || 'admin';
 const adminPassword = process.env.SYNAPSE_DEMO_ADMIN_PASSWORD;
 const suffix = randomBytes(5).toString('hex');
 const memberPassword = randomBytes(20).toString('hex');
-
-async function login(page, username, password) {
-  await page.goto(issuer + '/login');
-  await page.getByLabel('Username', { exact: true }).fill(username);
-  await page.getByLabel('Password', { exact: true }).fill(password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.getByRole('heading', { name: username, exact: true }).waitFor();
-}
 
 async function rest(page, method, path, expected, body) {
   const cookies = await page.context().cookies(issuer);
@@ -138,26 +131,23 @@ async function run() {
     const channel = process.env.SYNAPSE_BROWSER_CHANNEL;
     const browser = await chromium.launch(channel ? { channel } : {});
     try {
-      const adminPage = await browser.newPage();
-      await login(adminPage, admin, adminPassword);
-      const names = ['owner_' + suffix, 'reader_' + suffix];
-      const accounts = [];
-      for (const username of names) {
-        accounts.push(await rest(adminPage, 'POST', '/api/users', 201, { username, password: memberPassword }));
-      }
+      const [ownerName, readerName] = ['owner_' + suffix, 'reader_' + suffix];
       const ownerPage = await browser.newPage();
       const readerPage = await browser.newPage();
-      await login(ownerPage, names[0], memberPassword);
-      await login(readerPage, names[1], memberPassword);
+      await register(ownerPage, issuer, ownerName, memberPassword);
+      await login(ownerPage, issuer, ownerName, memberPassword);
+      await register(readerPage, issuer, readerName, memberPassword);
+      await login(readerPage, issuer, readerName, memberPassword);
+      const reader = await rest(readerPage, 'GET', '/api/me', 200);
 
       const shared = await rest(ownerPage, 'POST', '/api/projects', 201, { name: 'Shared ' + suffix });
       const privateProject = await rest(ownerPage, 'POST', '/api/projects', 201, { name: 'Private ' + suffix });
-      const membership = '/api/projects/' + shared.id + '/members/' + accounts[1].id;
+      const membership = '/api/projects/' + shared.id + '/members/' + reader.id;
       const invitation = await rest(ownerPage, 'POST', '/api/projects/' + shared.id + '/invitations',
-        201, { username: names[1] });
+        201, { username: readerName });
 
-      const ownerToken = await authorize(ownerPage, names[0], discovery);
-      const readerToken = await authorize(readerPage, names[1], discovery);
+      const ownerToken = await authorize(ownerPage, ownerName, discovery);
+      const readerToken = await authorize(readerPage, readerName, discovery);
       for (const token of [ownerToken, readerToken]) {
         const initialized = await rpc(token, 'initialize', {
           protocolVersion, capabilities: {}, clientInfo: { name: 'synapse-local-demo', version: '1' },
@@ -173,6 +163,8 @@ async function run() {
       await assertProjects(readerPage, readerToken, [shared.id]);
       console.log('OK browser OAuth and independent MCP client returned the same projects as REST for both users');
 
+      const adminPage = await browser.newPage();
+      await login(adminPage, issuer, admin, adminPassword);
       await rest(adminPage, 'DELETE', membership, 204);
       await assertProjects(readerPage, readerToken, []);
       await assertProjects(ownerPage, ownerToken, [shared.id, privateProject.id]);
