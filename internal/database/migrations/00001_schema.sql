@@ -1,6 +1,6 @@
 -- +goose Up
 
--- Initial schema for PostgreSQL 18.
+-- Complete schema for PostgreSQL 18.
 
 -- Accounts, portal roles and sessions.
 CREATE TABLE users (
@@ -65,7 +65,7 @@ CREATE INDEX projects_owner_idx ON projects(owner_id);
 CREATE TABLE project_memberships (
     project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    permission text NOT NULL CHECK (permission IN ('read')),
+    role text NOT NULL CHECK (role IN ('viewer', 'editor')),
     PRIMARY KEY (project_id, user_id)
 );
 
@@ -76,12 +76,24 @@ CREATE TABLE project_invitations (
     project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     invitee_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at timestamptz NOT NULL DEFAULT now(),
+    role text NOT NULL DEFAULT 'viewer' CHECK (role IN ('viewer', 'editor')),
     UNIQUE (project_id, invitee_id)
 );
 
 CREATE INDEX project_invitations_invitee_idx ON project_invitations(invitee_id);
 
+-- Private pages inherit access from their project.
+CREATE TABLE pages (
+    id uuid PRIMARY KEY DEFAULT uuidv7(),
+    project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title text NOT NULL,
+    content text NOT NULL
+);
+
+CREATE INDEX pages_project_idx ON pages(project_id);
+
 -- +goose Down
+DROP TABLE pages;
 DROP TABLE project_invitations;
 DROP TABLE project_memberships;
 DROP TABLE projects;

@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"io/fs"
 	"os"
 	"regexp"
@@ -14,8 +13,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-func migrationTestDatabase(t *testing.T) (*sql.DB, *goose.Provider) {
-	t.Helper()
+func TestUserIdentitySchema(t *testing.T) {
 	dsn := os.Getenv("SYNAPSE_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set SYNAPSE_TEST_DATABASE_URL to run PostgreSQL integration tests")
@@ -49,12 +47,7 @@ func migrationTestDatabase(t *testing.T) (*sql.DB, *goose.Provider) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return conn, provider
-}
 
-func TestUserIdentitySchema(t *testing.T) {
-	conn, provider := migrationTestDatabase(t)
-	ctx := t.Context()
 	assertGeneratedIdentity := func() {
 		t.Helper()
 		var id string
@@ -68,8 +61,12 @@ func TestUserIdentitySchema(t *testing.T) {
 		}
 	}
 
-	if _, err := provider.Up(ctx); err != nil {
+	applied, err := provider.Up(ctx)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(applied) != 1 || applied[0].Source.Version != 1 {
+		t.Fatalf("expected only the initial schema migration, applied %v", applied)
 	}
 	assertGeneratedIdentity()
 
