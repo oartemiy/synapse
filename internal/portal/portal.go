@@ -28,4 +28,5 @@ type handler struct {
 	projects *projects.Service
 	oidc     browserAuthorization
 	secure   bool
+	uploads  chan struct{}
 }

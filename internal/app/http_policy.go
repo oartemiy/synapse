@@ -1,9 +1,12 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/portal"
@@ -39,13 +42,42 @@ func applyHTTPPolicy(cfg config.Config, mux *http.ServeMux) http.Handler {
 			return
 		}
 		limit := int64(16 * 1024)
-		if r.Method == http.MethodPost || r.Method == http.MethodPut {
-			_, pattern := mux.Handler(r)
-			if portal.IsPageWriteRoute(pattern) {
-				limit = 512 * 1024
+		_, pattern := mux.Handler(r)
+		switch {
+		case portal.IsPageWriteRoute(pattern):
+			limit = 512 * 1024
+		case portal.IsUploadRoute(pattern):
+			limit = portal.UploadBodyLimit
+			if !setTransferDeadlines(w, true) {
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+			defer cancel()
+			r = r.WithContext(ctx)
+		case portal.IsDownloadRoute(pattern):
+			if !setTransferDeadlines(w, false) {
+				return
 			}
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// Apply bounded transfer deadlines without extending authentication and page requests.
+func setTransferDeadlines(w http.ResponseWriter, upload bool) bool {
+	controller := http.NewResponseController(w)
+	deadline := time.Now().Add(5 * time.Minute)
+	if upload {
+		if err := controller.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			http.Error(w, "Service unavailable", http.StatusServiceUnavailable)
+			return false
+		}
+		deadline = deadline.Add(10 * time.Second)
+	}
+	if err := controller.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		http.Error(w, "Service unavailable", http.StatusServiceUnavailable)
+		return false
+	}
+	return true
 }

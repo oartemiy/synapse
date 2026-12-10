@@ -12,10 +12,14 @@ import (
 )
 
 const (
-	createPageAPI  = "POST /api/projects/{project}/pages"
-	updatePageAPI  = "PUT /api/projects/{project}/pages/{page}"
-	createPageForm = "POST /projects/{project}/pages"
-	updatePageForm = "POST /projects/{project}/pages/{page}/edit"
+	uploadArtifactAPI     = "POST /api/projects/{project}/artifacts"
+	uploadArtifactForm    = "POST /projects/{project}/artifacts"
+	downloadArtifactRoute = "GET /api/projects/{project}/artifacts/{artifact}/download"
+	UploadBodyLimit       = projects.MaxArtifactBytes + 64*1024
+	createPageAPI         = "POST /api/projects/{project}/pages"
+	updatePageAPI         = "PUT /api/projects/{project}/pages/{page}"
+	createPageForm        = "POST /projects/{project}/pages"
+	updatePageForm        = "POST /projects/{project}/pages/{page}/edit"
 )
 
 func IsPageWriteRoute(pattern string) bool {
@@ -26,8 +30,16 @@ func IsPageWriteRoute(pattern string) bool {
 	return false
 }
 
+func IsUploadRoute(pattern string) bool {
+	return pattern == uploadArtifactAPI || pattern == uploadArtifactForm
+}
+
+func IsDownloadRoute(pattern string) bool {
+	return pattern == downloadArtifactRoute
+}
+
 func Register(m *http.ServeMux, cfg config.Config, ids *identity.Service, memberCreator members.Creator, projectService *projects.Service, oidc browserAuthorization) {
-	p := &handler{cfg: cfg, ids: ids, members: memberCreator, projects: projectService, oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://")}
+	p := &handler{cfg: cfg, ids: ids, members: memberCreator, projects: projectService, oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://"), uploads: make(chan struct{}, 4)}
 	m.HandleFunc("GET /{$}", p.home)
 	m.HandleFunc("GET /login", p.loginPage)
 	m.HandleFunc("POST /login", p.login)
@@ -42,6 +54,15 @@ func Register(m *http.ServeMux, cfg config.Config, ids *identity.Service, member
 	m.HandleFunc("GET /projects/{project}/pages/new", p.newPage)
 	m.HandleFunc("GET /projects/{project}/pages/{page}", p.readPage)
 	m.HandleFunc("GET /projects/{project}/pages/{page}/edit", p.editPage)
+	m.HandleFunc("GET /projects/{project}/artifacts", p.artifactsPage)
+	m.HandleFunc(uploadArtifactForm, p.uploadArtifact)
+	m.HandleFunc("POST /projects/{project}/pages/{page}/attachments", p.attachArtifactForm)
+	m.HandleFunc("GET /api/projects/{project}/storages", p.listStorages)
+	m.HandleFunc("GET /api/projects/{project}/artifacts", p.listArtifacts)
+	m.HandleFunc(uploadArtifactAPI, p.uploadArtifact)
+	m.HandleFunc("GET /api/projects/{project}/pages/{page}/attachments", p.listArtifacts)
+	m.HandleFunc("PUT /api/projects/{project}/pages/{page}/attachments/{artifact}", p.attachArtifactAPI)
+	m.HandleFunc(downloadArtifactRoute, p.downloadArtifact)
 	m.HandleFunc(createPageForm, p.createPageForm)
 	m.HandleFunc(updatePageForm, p.updatePageForm)
 	m.HandleFunc("POST /projects/{project}/invitations", p.inviteForm)

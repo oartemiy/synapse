@@ -129,6 +129,7 @@
 <main>
 <p><a href="/projects">Projects</a></p>
 <h1>{{.Project.Name}}</h1>
+<p><a href="/projects/{{.Project.ID}}/artifacts">Artifacts</a></p>
 <section>
 <h2>Pages</h2>
 {{if .CanEdit}}<p><a href="/projects/{{.Project.ID}}/pages/new">Create page</a></p>{{end}}
@@ -160,6 +161,22 @@
 {{if .CanEdit}}<p><a href="/projects/{{.ProjectID}}/pages/{{.ID}}/edit">Edit page</a></p>{{end}}
 <pre>
 {{.Content}}</pre>
+<section aria-labelledby="attachments-heading">
+<h2 id="attachments-heading">Attachments</h2>
+{{template "artifactList" .Attachments}}
+{{if .Next}}<p><a href="{{.Next}}">More attachments</a></p>{{end}}
+{{if .Choices}}
+<form method="post" action="/projects/{{.ProjectID}}/pages/{{.ID}}/attachments">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label for="project-artifact">Project artifact</label>
+  <select id="project-artifact" name="artifact_id" required>
+    {{range .Choices}}<option value="{{.ID}}">{{.Filename}} ({{.SizeBytes}} bytes)</option>{{end}}
+  </select>
+  <button type="submit">Attach file</button>
+</form>
+{{if .NextChoices}}<p><a href="{{.NextChoices}}">More files to attach</a></p>{{end}}
+{{end}}
+</section>
 </main>
 </body>
 </html>{{end}}
@@ -196,6 +213,40 @@
 {{.Draft.Content}}</textarea></p>
   <button type="submit">Save page</button>
 </form>
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+
+{{define "artifactList"}}
+{{if .}}<ul>
+{{range .}}<li><a href="{{.DownloadURL}}">{{.Filename}}</a> ({{.SizeBytes}} bytes)</li>{{end}}
+</ul>{{else}}<p>No files yet.</p>{{end}}
+{{end}}
+
+{{define "projectArtifacts"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Artifacts · {{.Project.Name}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Project.ID}}">Back to project</a></p>
+<h1>Artifacts</h1>
+{{template "artifactList" .Files}}
+{{if .Next}}<p><a href="{{.Next}}">More artifacts</a></p>{{end}}
+{{if .CanUpload}}
+{{if .Storages}}
+<form method="post" enctype="multipart/form-data" action="/projects/{{.Project.ID}}/artifacts">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="upload_key" value="{{.UploadKey}}">
+  <label for="artifact-storage">Storage</label>
+  <select id="artifact-storage" name="storage_id" required>
+    {{range .Storages}}<option value="{{.ID}}"{{if .IsDefault}} selected{{end}}>{{.Label}} ({{.Class}})</option>{{end}}
+  </select>
+  <label>File (up to 100 MiB) <input type="file" name="file" required></label>
+  <button type="submit">Upload file</button>
+</form>
+{{else}}<p>No storage is configured for this project.</p>{{end}}
 {{end}}
 </main>
 </body>

@@ -117,7 +117,7 @@ func (s *Service) PageCreationProject(ctx context.Context, actor acl.Principal, 
 func (s *Service) CreatePage(ctx context.Context, actor acl.Principal, projectID string, draft PageDraft) (Page, error) {
 	value, validationErr := normalizePageDraft(draft)
 	var created Page
-	err := s.withVisibleLockedProject(ctx, actor, projectID, func(tx ProjectTransaction, canEdit bool) error {
+	err := s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadPage, acl.EditPage, func(tx ProjectTransaction, canEdit bool) error {
 		if !canEdit {
 			return ErrForbidden
 		}
@@ -139,7 +139,7 @@ func (s *Service) UpdatePage(ctx context.Context, actor acl.Principal, projectID
 		return ErrNotFound
 	}
 	value, validationErr := normalizePageDraft(draft)
-	return s.withVisibleLockedProject(ctx, actor, projectID, func(tx ProjectTransaction, canEdit bool) error {
+	return s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadPage, acl.EditPage, func(tx ProjectTransaction, canEdit bool) error {
 		revision, err := tx.PageRevision(ctx, pageID)
 		if err != nil {
 			return err
@@ -161,16 +161,16 @@ func (s *Service) UpdatePage(ctx context.Context, actor acl.Principal, projectID
 }
 
 // Read membership after taking the same lock used by membership changes.
-func (s *Service) withVisibleLockedProject(ctx context.Context, actor acl.Principal, projectID string, run func(ProjectTransaction, bool) error) error {
+func (s *Service) withLockedProjectAccess(ctx context.Context, actor acl.Principal, projectID string, read, write acl.ProjectAction, run func(ProjectTransaction, bool) error) error {
 	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {
 		role, err := tx.MemberRole(ctx, actor.ID)
 		if err != nil {
 			return err
 		}
-		if !acl.CanAccessProject(actor, project.OwnerID, role, acl.ReadPage) {
+		if !acl.CanAccessProject(actor, project.OwnerID, role, read) {
 			return ErrNotFound
 		}
-		return run(tx, acl.CanAccessProject(actor, project.OwnerID, role, acl.EditPage))
+		return run(tx, acl.CanAccessProject(actor, project.OwnerID, role, write))
 	})
 	if errors.Is(err, ErrProjectNotFound) {
 		return ErrNotFound

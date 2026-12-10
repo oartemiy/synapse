@@ -8,6 +8,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Artifact struct {
+	ID                 pgtype.UUID
+	ProjectID          pgtype.UUID
+	StorageID          pgtype.UUID
+	ObjectKey          string
+	Filename           string
+	SizeBytes          int64
+	Sha256             []byte
+	CreatedBy          pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+	UploadKey          pgtype.UUID
+	RequestFingerprint []byte
+}
+
 type OidcAccessToken struct {
 	ID        string
 	SessionID string
@@ -42,6 +56,13 @@ type Page struct {
 	Revision  int64
 }
 
+type PageArtifact struct {
+	ProjectID  pgtype.UUID
+	PageID     pgtype.UUID
+	ArtifactID pgtype.UUID
+	AttachedAt pgtype.Timestamptz
+}
+
 type Project struct {
 	ID        pgtype.UUID
 	Name      string
@@ -61,6 +82,15 @@ type ProjectMembership struct {
 	ProjectID pgtype.UUID
 	UserID    pgtype.UUID
 	Role      string
+}
+
+type ProjectStorageConnection struct {
+	ID         pgtype.UUID
+	ProjectID  pgtype.UUID
+	BackendKey string
+	Label      string
+	Class      string
+	IsDefault  bool
 }
 
 type Session struct {

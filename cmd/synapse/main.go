@@ -38,9 +38,9 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	switch {
-	case len(args) == 0, len(args) == 1 && args[0] == "migrate", len(args) == 2 && args[0] == "create-admin":
+	case len(args) == 0, len(args) == 1 && args[0] == "migrate", len(args) == 2 && args[0] == "create-admin", len(args) > 0 && args[0] == "storage":
 	default:
-		return errors.New("usage: synapse [migrate | create-admin USERNAME]")
+		return errors.New("usage: synapse [migrate | create-admin USERNAME | storage COMMAND]")
 	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -56,6 +56,9 @@ func run(ctx context.Context, args []string) error {
 	if err := database.Migrate(startup, pool); err != nil {
 		return errors.New("database migration failed")
 	}
+	if len(args) > 0 && args[0] == "storage" {
+		return storageCommand(ctx, pool, args[1:])
+	}
 	if len(args) == 1 {
 		return nil
 	}
@@ -66,6 +69,15 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	backends, err := configuredStorage()
+	if err != nil {
+		return err
+	}
+	stores := make(map[string]projects.BlobStore, len(backends))
+	for key, backend := range backends {
+		stores[key] = backend
+	}
+	projectService := projects.NewWithStorage(projectpostgres.NewRepository(pool), stores)
 	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
 	oidc, err := provider.New(startup, pool, cfg)
 	if err != nil {
@@ -73,7 +85,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	go purge(ctx, ids, oidc)
 	server := &http.Server{
-		Addr: cfg.Listen, Handler: app.NewHandler(cfg, ids, projects.NewWithRepository(projectpostgres.NewRepository(pool)), oidc),
+		Addr: cfg.Listen, Handler: app.NewHandler(cfg, ids, projectService, oidc),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}

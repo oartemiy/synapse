@@ -25,10 +25,15 @@ type Project struct {
 
 type Service struct {
 	repository Repository
+	storage    map[string]BlobStore
 }
 
 func NewWithRepository(repository Repository) *Service {
-	return &Service{repository: repository}
+	return NewWithStorage(repository, nil)
+}
+
+func NewWithStorage(repository Repository, storage map[string]BlobStore) *Service {
+	return &Service{repository: repository, storage: storage}
 }
 
 func (s *Service) Create(ctx context.Context, actor acl.Principal, name string) (Project, error) {

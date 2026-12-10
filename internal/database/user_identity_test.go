@@ -81,7 +81,7 @@ func TestSchemaMigrations(t *testing.T) {
 	RETURNING id::text`).Scan(&pageID); err != nil {
 		t.Fatal(err)
 	}
-	applied, err = provider.Up(ctx)
+	applied, err = provider.UpTo(ctx, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +96,24 @@ func TestSchemaMigrations(t *testing.T) {
 	}
 	if revision != 1 || title != "Existing notes" || content != "Text before migration" {
 		t.Fatalf("migration changed the existing page: revision=%d title=%q content=%q", revision, title, content)
+	}
+
+	if _, err := conn.ExecContext(ctx, "UPDATE pages SET revision = 5 WHERE id = $1", pageID); err != nil {
+		t.Fatal(err)
+	}
+	applied, err = provider.Up(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 1 || applied[0].Source.Version != 3 {
+		t.Fatalf("expected the artifacts migration, applied %v", applied)
+	}
+	if err := conn.QueryRowContext(ctx, "SELECT revision, title, content FROM pages WHERE id = $1", pageID).
+		Scan(&revision, &title, &content); err != nil {
+		t.Fatal(err)
+	}
+	if revision != 5 || title != "Existing notes" || content != "Text before migration" {
+		t.Fatalf("artifact migration changed the existing page: revision=%d title=%q content=%q", revision, title, content)
 	}
 
 	if _, err := provider.DownTo(ctx, 0); err != nil {
