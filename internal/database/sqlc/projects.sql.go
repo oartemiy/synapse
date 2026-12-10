@@ -54,7 +54,7 @@ func (q *Queries) DeleteProjectMembership(ctx context.Context, arg DeleteProject
 const getProjectRelationship = `-- name: GetProjectRelationship :one
 SELECT
     p.id, p.name, p.owner_id, p.created_at,
-    COALESCE(m.permission, '')::text AS permission
+    COALESCE(m.role, '')::text AS role
 FROM
     projects p
     LEFT JOIN project_memberships m ON m.project_id = p.id
@@ -69,8 +69,8 @@ type GetProjectRelationshipParams struct {
 }
 
 type GetProjectRelationshipRow struct {
-	Project    Project
-	Permission string
+	Project Project
+	Role    string
 }
 
 func (q *Queries) GetProjectRelationship(ctx context.Context, arg GetProjectRelationshipParams) (GetProjectRelationshipRow, error) {
@@ -81,7 +81,7 @@ func (q *Queries) GetProjectRelationship(ctx context.Context, arg GetProjectRela
 		&i.Project.Name,
 		&i.Project.OwnerID,
 		&i.Project.CreatedAt,
-		&i.Permission,
+		&i.Role,
 	)
 	return i, err
 }
@@ -103,7 +103,7 @@ WITH related AS (
         user_id = $1)
 SELECT
     p.id, p.name, p.owner_id, p.created_at,
-    COALESCE(m.permission, '')::text AS permission
+    COALESCE(m.role, '')::text AS role
 FROM
     related
     JOIN projects p ON p.id = related.project_id
@@ -115,8 +115,8 @@ FROM
 `
 
 type ListProjectRelationshipsRow struct {
-	Project    Project
-	Permission string
+	Project Project
+	Role    string
 }
 
 func (q *Queries) ListProjectRelationships(ctx context.Context, userID pgtype.UUID) ([]ListProjectRelationshipsRow, error) {
@@ -133,7 +133,7 @@ func (q *Queries) ListProjectRelationships(ctx context.Context, userID pgtype.UU
 			&i.Project.Name,
 			&i.Project.OwnerID,
 			&i.Project.CreatedAt,
-			&i.Permission,
+			&i.Role,
 		); err != nil {
 			return nil, err
 		}
@@ -168,24 +168,24 @@ func (q *Queries) LockProject(ctx context.Context, id pgtype.UUID) (LockProjectR
 	return i, err
 }
 
-const updateProjectPermission = `-- name: UpdateProjectPermission :execrows
+const updateProjectMemberRole = `-- name: UpdateProjectMemberRole :execrows
 UPDATE
     project_memberships
 SET
-    permission = $1
+    role = $1
 WHERE
     project_id = $2
     AND project_memberships.user_id = $3
 `
 
-type UpdateProjectPermissionParams struct {
-	Permission string
-	ProjectID  pgtype.UUID
-	UserID     pgtype.UUID
+type UpdateProjectMemberRoleParams struct {
+	Role      string
+	ProjectID pgtype.UUID
+	UserID    pgtype.UUID
 }
 
-func (q *Queries) UpdateProjectPermission(ctx context.Context, arg UpdateProjectPermissionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateProjectPermission, arg.Permission, arg.ProjectID, arg.UserID)
+func (q *Queries) UpdateProjectMemberRole(ctx context.Context, arg UpdateProjectMemberRoleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateProjectMemberRole, arg.Role, arg.ProjectID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}

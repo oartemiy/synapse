@@ -1,7 +1,9 @@
 package database
 
 import (
+	"context"
 	"crypto/rand"
+	"database/sql"
 	"io/fs"
 	"os"
 	"regexp"
@@ -12,7 +14,8 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-func TestUserIdentitySchema(t *testing.T) {
+func migrationTestDatabase(t *testing.T) (*sql.DB, *goose.Provider) {
+	t.Helper()
 	dsn := os.Getenv("SYNAPSE_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set SYNAPSE_TEST_DATABASE_URL to run PostgreSQL integration tests")
@@ -23,21 +26,21 @@ func TestUserIdentitySchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := stdlib.OpenDB(*cfg)
-	defer func() { _ = base.Close() }()
+	t.Cleanup(func() { _ = base.Close() })
 	schema := "synapse_user_identity_" + rand.Text()
 	quoted := pgx.Identifier{schema}.Sanitize()
 	if _, err := base.ExecContext(ctx, "CREATE SCHEMA "+quoted); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if _, err := base.ExecContext(ctx, "DROP SCHEMA "+quoted+" CASCADE"); err != nil {
+	t.Cleanup(func() {
+		if _, err := base.ExecContext(context.Background(), "DROP SCHEMA "+quoted+" CASCADE"); err != nil {
 			t.Error(err)
 		}
-	}()
+	})
 
 	cfg.RuntimeParams["search_path"] = quoted
 	conn := stdlib.OpenDB(*cfg)
-	defer func() { _ = conn.Close() }()
+	t.Cleanup(func() { _ = conn.Close() })
 	files, err := fs.Sub(migrations, "migrations")
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +49,12 @@ func TestUserIdentitySchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return conn, provider
+}
+
+func TestUserIdentitySchema(t *testing.T) {
+	conn, provider := migrationTestDatabase(t)
+	ctx := t.Context()
 	assertGeneratedIdentity := func() {
 		t.Helper()
 		var id string
@@ -64,7 +73,7 @@ func TestUserIdentitySchema(t *testing.T) {
 	}
 	assertGeneratedIdentity()
 
-	if _, err := provider.Down(ctx); err != nil {
+	if _, err := provider.DownTo(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := provider.Up(ctx); err != nil {

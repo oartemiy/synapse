@@ -34,6 +34,13 @@ type OidcRequest struct {
 	Consumed      bool
 }
 
+type Page struct {
+	ID        pgtype.UUID
+	ProjectID pgtype.UUID
+	Title     string
+	Content   string
+}
+
 type Project struct {
 	ID        pgtype.UUID
 	Name      string
@@ -46,12 +53,13 @@ type ProjectInvitation struct {
 	ProjectID pgtype.UUID
 	InviteeID pgtype.UUID
 	CreatedAt pgtype.Timestamptz
+	Role      string
 }
 
 type ProjectMembership struct {
-	ProjectID  pgtype.UUID
-	UserID     pgtype.UUID
-	Permission string
+	ProjectID pgtype.UUID
+	UserID    pgtype.UUID
+	Role      string
 }
 
 type Session struct {

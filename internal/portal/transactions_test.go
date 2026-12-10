@@ -55,7 +55,7 @@ func TestRepositoryTransactionRollback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		invitation, err := service.Invite(ctx, owner.Principal(), project.ID, recipient.Username)
+		invitation, err := service.Invite(ctx, owner.Principal(), project.ID, recipient.Username, "")
 		if err != nil {
 			t.Fatal(err)
 		}

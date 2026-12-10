@@ -13,7 +13,7 @@ import (
 var (
 	ErrForbidden = errors.New("forbidden")
 	ErrInvalid   = errors.New("invalid project data")
-	ErrNotFound  = errors.New("project or account not found")
+	ErrNotFound  = errors.New("project, page or account not found")
 )
 
 type Project struct {
@@ -49,7 +49,7 @@ func (s *Service) List(ctx context.Context, actor acl.Principal) ([]Project, err
 	}
 	visible := make([]Project, 0, len(rows))
 	for _, row := range rows {
-		if acl.CanReadProject(actor, row.OwnerID, row.Permission) {
+		if acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.ReadProject) {
 			visible = append(visible, row.Project)
 		}
 	}
@@ -64,28 +64,62 @@ func (s *Service) Get(ctx context.Context, actor acl.Principal, id string) (Proj
 	if err != nil {
 		return Project{}, err
 	}
-	if !acl.CanReadProject(actor, row.OwnerID, row.Permission) {
+	if !acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.ReadProject) {
 		return Project{}, ErrNotFound
 	}
 	return row.Project, nil
 }
 
-func (s *Service) UpdateMemberPermission(ctx context.Context, actor acl.Principal, projectID, userID string, permission acl.ProjectPermission) error {
-	if !acl.CanUpdateProjectPermission(actor, userID) {
+// ConfirmLegacyMemberRead preserves the old administrative permission=read
+// request for existing members. A membership already grants reading.
+func (s *Service) ConfirmLegacyMemberRead(ctx context.Context, actor acl.Principal, projectID, userID, permission string) error {
+	if !acl.CanConfirmLegacyProjectRead(actor, userID) {
 		return ErrForbidden
 	}
-	if permission != acl.ProjectRead || strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
+	if permission != "read" || strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	return s.repository.UpdateMemberPermission(ctx, projectID, userID, permission)
+	row, err := s.repository.GetRelationship(ctx, projectID, userID)
+	if err != nil {
+		return err
+	}
+	if !acl.ValidProjectRole(row.Role) {
+		return ErrNotFound
+	}
+	return nil
 }
 
-func (s *Service) RevokePermission(ctx context.Context, actor acl.Principal, projectID, userID string) error {
-	if !acl.CanRevokeProjectAccess(actor) {
+func (s *Service) UpdateMemberRole(ctx context.Context, actor acl.Principal, projectID, userID string, role acl.ProjectRole) error {
+	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx MembershipTransaction) error {
+		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.ManageProjectMembers) {
+			return ErrForbidden
+		}
+		if !acl.ValidProjectRole(role) || userID == project.OwnerID {
+			return ErrInvalid
+		}
+		return tx.UpdateMemberRole(ctx, userID, role)
+	})
+	if errors.Is(err, ErrProjectNotFound) {
 		return ErrForbidden
 	}
+	return err
+}
+
+func (s *Service) RevokeMembership(ctx context.Context, actor acl.Principal, projectID, userID string) error {
 	if strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	return s.repository.RevokeAccess(ctx, projectID, userID)
+	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx MembershipTransaction) error {
+		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.RevokeProjectMember) {
+			return ErrForbidden
+		}
+		return tx.RevokeAccess(ctx, userID)
+	})
+	if errors.Is(err, ErrProjectNotFound) {
+		if acl.CanRevokeAnyProjectMember(actor) {
+			return nil
+		}
+		return ErrForbidden
+	}
+	return err
 }

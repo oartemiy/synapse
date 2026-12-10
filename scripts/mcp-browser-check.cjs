@@ -64,7 +64,7 @@ async function authorize(page, username, discovery) {
   });
   await page.goto(authorization.href);
   await page.getByRole('heading', { name: 'Authorize ' + clientID }).waitFor();
-  await page.getByText('visible to ' + username, { exact: false }).waitFor();
+  await page.getByText('as ' + username + '?', { exact: false }).waitFor();
   await page.getByRole('button', { name: 'Allow' }).click();
   await page.waitForURL(redirect + '?*');
   const callback = new URL(page.url());

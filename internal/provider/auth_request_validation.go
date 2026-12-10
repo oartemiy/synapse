@@ -14,7 +14,10 @@ func validateAuthRequest(data *oidc.AuthRequest, registration config.Client, res
 		if resource == "" || resource != mcpResource {
 			return oidc.ErrInvalidTarget()
 		}
-		if len(data.Scopes) != 1 || data.Scopes[0] != config.ProjectsReadScope {
+		supported := config.MCPScopes()
+		if len(data.Scopes) == 0 || slices.ContainsFunc(data.Scopes, func(scope string) bool {
+			return !slices.Contains(supported, scope)
+		}) {
 			return oidc.ErrInvalidScope()
 		}
 		if data.MaxAge != nil {

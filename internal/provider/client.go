@@ -2,6 +2,7 @@ package provider
 
 import (
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/oartemiy/synapse/internal/config"
@@ -40,6 +41,8 @@ func (c client) DevMode() bool                     { return c.dev }
 func (client) RestrictAdditionalIdTokenScopes() func([]string) []string     { return keepScopes }
 func (client) RestrictAdditionalAccessTokenScopes() func([]string) []string { return keepScopes }
 func keepScopes(scopes []string) []string                                   { return scopes }
-func (c client) IsScopeAllowed(scope string) bool                           { return c.MCP && scope == config.ProjectsReadScope }
-func (client) IDTokenUserinfoClaimsAssertion() bool                         { return false }
-func (client) ClockSkew() time.Duration                                     { return 0 }
+func (c client) IsScopeAllowed(scope string) bool {
+	return c.MCP && slices.Contains(config.MCPScopes(), scope)
+}
+func (client) IDTokenUserinfoClaimsAssertion() bool { return false }
+func (client) ClockSkew() time.Duration             { return 0 }

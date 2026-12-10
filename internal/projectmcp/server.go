@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -13,12 +14,7 @@ import (
 
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/config"
-	"github.com/oartemiy/synapse/internal/projects"
 )
-
-type ProjectLister interface {
-	List(ctx context.Context, actor acl.Principal) ([]projects.Project, error)
-}
 
 var ErrInvalidToken = errors.New("invalid resource access token")
 
@@ -31,14 +27,10 @@ type ResourceGrant struct {
 
 type TokenVerifier func(context.Context, string, string) (ResourceGrant, error)
 
-type projectList struct {
-	Projects []projects.Project `json:"projects"`
-}
-
 func Register(
 	mux *http.ServeMux,
 	cfg config.Config,
-	projectLister ProjectLister,
+	projectReader ProjectReader,
 	verifyResourceToken TokenVerifier,
 	discovery http.Handler,
 ) {
@@ -48,32 +40,13 @@ func Register(
 	}
 	metadata := &oauthex.ProtectedResourceMetadata{
 		Resource: resource, AuthorizationServers: []string{cfg.Issuer},
-		ScopesSupported: []string{config.ProjectsReadScope}, BearerMethodsSupported: []string{"header"},
-		ResourceName: "Synapse projects",
+		ScopesSupported: config.MCPScopes(), BearerMethodsSupported: []string{"header"},
+		ResourceName: "Synapse projects and pages",
 	}
 	mux.Handle(config.MCPMetadataPath, auth.ProtectedResourceMetadataHandler(metadata))
 	mux.Handle("GET /.well-known/oauth-authorization-server", discovery)
 
-	server := mcp.NewServer(&mcp.Implementation{Name: "synapse", Version: "0.1.0"}, nil)
-	mcp.AddTool(server, &mcp.Tool{
-		Name: "list_projects", Description: "List the projects visible to the signed-in Synapse user.",
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-	}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, projectList, error) {
-		if req.Extra == nil || req.Extra.TokenInfo == nil {
-			return nil, projectList{}, errors.New("authentication required")
-		}
-		actor, ok := req.Extra.TokenInfo.Extra["actor"].(acl.Principal)
-		if !ok {
-			return nil, projectList{}, errors.New("authentication required")
-		}
-		items, err := projectLister.List(ctx, actor)
-		if err != nil {
-			slog.ErrorContext(ctx, "MCP project list unavailable")
-			return nil, projectList{}, errors.New("projects unavailable")
-		}
-		slog.InfoContext(ctx, "project list read", "source", "mcp", "actor_id", actor.ID, "client_id", req.Extra.TokenInfo.Extra["client_id"])
-		return nil, projectList{Projects: items}, nil
-	})
+	server := newServer(projectReader)
 
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{
@@ -92,12 +65,19 @@ func Register(
 		}
 		return &auth.TokenInfo{
 			UserID: grant.Actor.ID, Scopes: grant.Scopes, Expiration: grant.Expiration,
-			Extra: map[string]any{"actor": grant.Actor, "client_id": grant.ClientID},
+			Extra: map[string]any{identityKey: callerIdentity{actor: grant.Actor, clientID: grant.ClientID}},
 		}, nil
 	}
 	protected := auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{
-		ResourceMetadataURL: cfg.Issuer + config.MCPMetadataPath, Scopes: metadata.ScopesSupported,
-	})(handler)
+		ResourceMetadataURL: cfg.Issuer + config.MCPMetadataPath,
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scopes := auth.TokenInfoFromContext(r.Context()).Scopes
+		if !slices.ContainsFunc(metadata.ScopesSupported, func(scope string) bool { return slices.Contains(scopes, scope) }) {
+			http.Error(w, "insufficient scope", http.StatusForbidden)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	mux.HandleFunc(config.MCPPath, func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" && origin != cfg.Issuer {
 			http.Error(w, "Forbidden origin", http.StatusForbidden)

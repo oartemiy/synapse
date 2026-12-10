@@ -14,7 +14,12 @@ const (
 	MCPPath           = "/mcp"
 	MCPMetadataPath   = "/.well-known/oauth-protected-resource/mcp"
 	ProjectsReadScope = "projects:read"
+	PagesReadScope    = "pages:read"
 )
+
+func MCPScopes() []string {
+	return []string{ProjectsReadScope, PagesReadScope}
+}
 
 type Client struct {
 	ID           string   `json:"id"`

@@ -3,6 +3,7 @@ package portal_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
+	"github.com/oartemiy/synapse/internal/database"
 	"github.com/oartemiy/synapse/internal/identity"
 	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
@@ -57,13 +59,13 @@ func mcpConsentForm(t *testing.T, b *browser, id string, w *httptest.ResponseRec
 	}
 }
 
-func mcpPost(b *browser, token, version, body string) *httptest.ResponseRecorder {
+func mcpPost(b *browser, token, version, tool, body string) *httptest.ResponseRecorder {
 	headers := map[string]string{
 		"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": version,
 	}
 	if version == "2026-07-28" {
 		headers["Mcp-Method"] = "tools/call"
-		headers["Mcp-Name"] = "list_projects"
+		headers["Mcp-Name"] = tool
 	}
 	if token != "" {
 		headers["Authorization"] = "Bearer " + token
@@ -101,7 +103,7 @@ func TestMCPProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invitation, err := service.Invite(t.Context(), ownerAccount.Principal(), shared.ID, readerAccount.Username)
+	invitation, err := service.Invite(t.Context(), ownerAccount.Principal(), shared.ID, readerAccount.Username, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,29 +117,29 @@ func TestMCPProjects(t *testing.T) {
 		addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
 		synapseHandler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, addr)))
 	})
-	owner, reader, client := newBrowser(handler), newBrowser(handler), newBrowser(handler)
+	owner, reader, client, admin := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
 	owner.login(t, ownerAccount.Username)
+	admin.login(t, adminAccount.Username)
 
 	const legacy = "2025-11-25"
 	const current = "2026-07-28"
 	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
 	const listProjects = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_projects","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
-	challenge := mcpPost(owner, "", legacy, initialize)
+	challenge := mcpPost(owner, "", legacy, "", initialize)
 	status(t, challenge, http.StatusUnauthorized)
-	if header := challenge.Header().Get("WWW-Authenticate"); !strings.Contains(header, issuer+config.MCPMetadataPath) ||
-		!strings.Contains(header, config.ProjectsReadScope) {
-		t.Fatal("bearer challenge does not advertise resource metadata and scope")
+	if header := challenge.Header().Get("WWW-Authenticate"); !strings.Contains(header, issuer+config.MCPMetadataPath) {
+		t.Fatal("bearer challenge does not advertise resource metadata")
 	}
 	metadata := decode[oauthex.ProtectedResourceMetadata](t, client.request(http.MethodGet, config.MCPMetadataPath, "", "", nil))
 	if metadata.Resource != mcpResource || !slices.Equal(metadata.AuthorizationServers, []string{issuer}) ||
-		!slices.Equal(metadata.ScopesSupported, []string{config.ProjectsReadScope}) {
+		!slices.Equal(metadata.ScopesSupported, config.MCPScopes()) {
 		t.Fatal("incorrect MCP resource metadata")
 	}
 
 	discovery := client.request(http.MethodGet, "/.well-known/oauth-authorization-server", "", "", nil)
 	status(t, discovery, http.StatusOK)
 	if auth := decode[oidc.DiscoveryConfiguration](t, discovery); auth.Issuer != issuer ||
-		!slices.Contains(auth.ScopesSupported, config.ProjectsReadScope) {
+		!slices.Contains(auth.ScopesSupported, config.ProjectsReadScope) || !slices.Contains(auth.ScopesSupported, config.PagesReadScope) {
 		t.Fatal("authorization server metadata does not advertise the MCP scope")
 	}
 
@@ -180,6 +182,10 @@ func TestMCPProjects(t *testing.T) {
 
 	request := options("mcp-client", mcpCallback, config.ProjectsReadScope, mcpResource)
 	withoutResource := options("mcp-client", mcpCallback, config.ProjectsReadScope, "")
+	unknownScope := options("mcp-client", mcpCallback, "pages:write", mcpResource)
+	if failure := start(owner, unknownScope).Query().Get("error"); failure != "invalid_scope" {
+		t.Fatal("MCP authorization accepted a request without a supported scope")
+	}
 	if failure := start(owner, withoutResource).Query().Get("error"); failure != "invalid_target" {
 		t.Fatal("MCP authorization accepted without resource")
 	}
@@ -196,9 +202,9 @@ func TestMCPProjects(t *testing.T) {
 	}
 	status(t, owner.request(http.MethodGet, denied.String(), "", "", nil), http.StatusBadRequest)
 
-	grant := func(b *browser, account identity.User, signIn bool) string {
+	grant := func(b *browser, account identity.User, signIn bool, scopes ...string) string {
 		t.Helper()
-		params := options("mcp-client", mcpCallback, config.ProjectsReadScope, mcpResource)
+		params := options("mcp-client", mcpCallback, strings.Join(scopes, " "), mcpResource)
 		pending := start(b, params)
 		id := pending.Query().Get("id")
 		page := b.request(http.MethodGet, pending.String(), "", "", nil)
@@ -210,6 +216,14 @@ func TestMCPProjects(t *testing.T) {
 			})
 		}
 		consent := mcpConsentForm(t, b, id, page)
+		for scope, label := range map[string]string{
+			config.ProjectsReadScope: "List projects you can access.",
+			config.PagesReadScope:    "Read pages in projects you can access.",
+		} {
+			if strings.Contains(page.Body.String(), label) != slices.Contains(scopes, scope) {
+				t.Fatalf("consent for scope %q is inaccurate", scope)
+			}
+		}
 		validCSRF := consent.Get("csrf")
 		consent.Set("csrf", "wrong")
 		status(t, b.form("/oidc/consent", consent), http.StatusForbidden)
@@ -225,14 +239,17 @@ func TestMCPProjects(t *testing.T) {
 		result := exchange("mcp-client", mcpCallback, code, mcpResource, "")
 		status(t, result, http.StatusOK)
 		tokens := decode[oidc.AccessTokenResponse](t, result)
-		if tokens.AccessToken == "" || tokens.IDToken != "" || !slices.Equal(tokens.Scope, []string{config.ProjectsReadScope}) {
+		if tokens.AccessToken == "" || tokens.IDToken != "" || !slices.Equal(tokens.Scope, scopes) {
 			t.Fatal("unexpected MCP OAuth token response")
 		}
 		status(t, exchange("mcp-client", mcpCallback, code, mcpResource, ""), http.StatusBadRequest)
 		return tokens.AccessToken
 	}
-	ownerToken := grant(owner, ownerAccount, false)
-	readerToken := grant(reader, readerAccount, true)
+	ownerToken := grant(owner, ownerAccount, false, config.ProjectsReadScope)
+	readerToken := grant(reader, readerAccount, true, config.ProjectsReadScope, config.PagesReadScope)
+	projectsOnly := grant(reader, readerAccount, false, config.ProjectsReadScope)
+	pagesOnly := grant(reader, readerAccount, false, config.PagesReadScope)
+	adminToken := grant(admin, adminAccount, false, config.PagesReadScope)
 	status(t, client.request(http.MethodGet, "/userinfo", "", "", map[string]string{"Authorization": "Bearer " + readerToken}), http.StatusForbidden)
 
 	hub := options("hub", callback, "openid profile", "")
@@ -244,21 +261,21 @@ func TestMCPProjects(t *testing.T) {
 	if hubToken.IDToken == "" {
 		t.Fatal("JupyterHub did not receive an ID token")
 	}
-	status(t, mcpPost(client, hubToken.AccessToken, legacy, initialize), http.StatusUnauthorized)
+	status(t, mcpPost(client, hubToken.AccessToken, legacy, "", initialize), http.StatusUnauthorized)
 	status(t, client.request(http.MethodPost, "/mcp", "application/json", initialize,
 		map[string]string{"Authorization": "Bearer " + ownerToken, "Origin": "https://other.example.test"}), http.StatusForbidden)
 	status(t, client.request(http.MethodPost, "https://other.example.test/mcp", "application/json", initialize,
 		map[string]string{"Authorization": "Bearer " + ownerToken}), http.StatusMisdirectedRequest)
 
-	initialized := mcpPost(client, ownerToken, legacy, initialize)
+	initialized := mcpPost(client, ownerToken, legacy, "", initialize)
 	status(t, initialized, http.StatusOK)
 	if initialized.Header().Get("Mcp-Session-Id") != "" {
 		t.Fatal("MCP should be stateless")
 	}
-	tools := mcpPost(client, ownerToken, legacy, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	tools := mcpPost(client, ownerToken, legacy, "", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	status(t, tools, http.StatusOK)
-	if !strings.Contains(tools.Body.String(), `"list_projects"`) {
-		t.Fatal("MCP tool list is missing list_projects")
+	if !strings.Contains(tools.Body.String(), `"list_projects"`) || !strings.Contains(tools.Body.String(), `"get_page"`) {
+		t.Fatal("MCP tool list is missing a project tool")
 	}
 
 	assertList := func(b *browser, token string, wantIDs ...string) {
@@ -266,7 +283,7 @@ func TestMCPProjects(t *testing.T) {
 		rest := b.request(http.MethodGet, "/api/projects", "", "", nil)
 		status(t, rest, http.StatusOK)
 		restProjects := decode[[]projects.Project](t, rest)
-		response := mcpPost(client, token, current, listProjects)
+		response := mcpPost(client, token, current, "list_projects", listProjects)
 		if response.Code != http.StatusOK {
 			t.Fatalf("MCP call returned %d: %s", response.Code, response.Body.String())
 		}
@@ -293,16 +310,91 @@ func TestMCPProjects(t *testing.T) {
 			t.Fatal("returned projects do not match memberships")
 		}
 	}
+	createPage := func(project projects.Project, text string) projects.Page {
+		t.Helper()
+		page := projects.Page{ProjectID: project.ID, Title: "Notes", Content: text}
+		if err := pool.QueryRow(t.Context(), `
+			INSERT INTO pages (project_id, title, content) VALUES ($1, $2, $3)
+			RETURNING replace(id::text, '-', '')
+		`, database.ParseID(project.ID), page.Title, page.Content).Scan(&page.ID); err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	sharedPage := createPage(shared, "Accessible research notes")
+	privatePage := createPage(private, "Private research notes")
+	pagePath := func(projectID, pageID string) string {
+		return "/api/projects/" + projectID + "/pages/" + pageID
+	}
+	callPage := func(token, pageID string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_page","arguments":{"page_id":%q},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`, pageID)
+		return mcpPost(client, token, current, "get_page", body)
+	}
+	type pageResponse struct {
+		Error  json.RawMessage `json:"error"`
+		Result struct {
+			IsError    bool           `json:"isError"`
+			Structured *projects.Page `json:"structuredContent"`
+		} `json:"result"`
+	}
+	assertToolError := func(response *httptest.ResponseRecorder, message string) {
+		t.Helper()
+		status(t, response, http.StatusOK)
+		result := decode[pageResponse](t, response)
+		if result.Error != nil || !result.Result.IsError ||
+			result.Result.Structured != nil || !strings.Contains(response.Body.String(), message) {
+			t.Fatal("expected an MCP tool error with no structured content")
+		}
+		if strings.Contains(response.Body.String(), sharedPage.Content) || strings.Contains(response.Body.String(), privatePage.Content) {
+			t.Fatal("MCP error revealed page content")
+		}
+	}
+	restPage := func(b *browser, projectID, pageID string, wantStatus int) *httptest.ResponseRecorder {
+		t.Helper()
+		response := b.request(http.MethodGet, pagePath(projectID, pageID), "", "", nil)
+		status(t, response, wantStatus)
+		if wantStatus != http.StatusOK && (strings.Contains(response.Body.String(), sharedPage.Content) ||
+			strings.Contains(response.Body.String(), privatePage.Content)) {
+			t.Fatal("REST error revealed page content")
+		}
+		return response
+	}
+
 	assertList(owner, ownerToken, private.ID, shared.ID)
 	assertList(reader, readerToken)
+	restPage(client, shared.ID, sharedPage.ID, http.StatusUnauthorized)
+	restPage(reader, shared.ID, sharedPage.ID, http.StatusNotFound)
+	assertToolError(callPage(readerToken, sharedPage.ID), "page not found")
 	if _, err := service.AcceptInvitation(t.Context(), readerAccount.Principal(), invitation.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertList(reader, readerToken, shared.ID)
-	if err := service.RevokePermission(t.Context(), adminAccount.Principal(), shared.ID, readerAccount.ID); err != nil {
+	assertList(reader, projectsOnly, shared.ID)
+	rest := decode[projects.Page](t, restPage(reader, shared.ID, sharedPage.ID, http.StatusOK))
+	for _, token := range []string{readerToken, pagesOnly} {
+		response := callPage(token, sharedPage.ID)
+		status(t, response, http.StatusOK)
+		mcp := decode[pageResponse](t, response)
+		if mcp.Error != nil || mcp.Result.IsError || mcp.Result.Structured == nil ||
+			rest != sharedPage || *mcp.Result.Structured != rest {
+			t.Fatal("REST and MCP returned different pages")
+		}
+	}
+	restPage(reader, private.ID, privatePage.ID, http.StatusNotFound)
+	restPage(reader, shared.ID, privatePage.ID, http.StatusNotFound)
+	restPage(owner, private.ID, sharedPage.ID, http.StatusNotFound)
+	restPage(admin, shared.ID, sharedPage.ID, http.StatusNotFound)
+	assertToolError(callPage(adminToken, sharedPage.ID), "page not found")
+	assertToolError(callPage(readerToken, privatePage.ID), "page not found")
+	assertToolError(callPage(readerToken, "unknown"), "page not found")
+	assertToolError(callPage(projectsOnly, sharedPage.ID), "insufficient scope: pages:read")
+	assertToolError(mcpPost(client, pagesOnly, current, "list_projects", listProjects), "insufficient scope: projects:read")
+	if err := service.RevokeMembership(t.Context(), adminAccount.Principal(), shared.ID, readerAccount.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertList(reader, readerToken)
+	restPage(reader, shared.ID, sharedPage.ID, http.StatusNotFound)
+	assertToolError(callPage(readerToken, sharedPage.ID), "page not found")
 	if _, err := pool.Exec(t.Context(), `
 		UPDATE oidc_access_tokens t SET scopes = '{}'
 		FROM sessions s
@@ -310,7 +402,7 @@ func TestMCPProjects(t *testing.T) {
 		readerAccount.ID, mcpResource); err != nil {
 		t.Fatal(err)
 	}
-	status(t, mcpPost(client, readerToken, current, listProjects), http.StatusForbidden)
+	status(t, mcpPost(client, readerToken, current, "list_projects", listProjects), http.StatusForbidden)
 	status(t, reader.form("/logout", url.Values{"csrf": {reader.cookies["__Host-synapse_browser"].Value}}), http.StatusSeeOther)
-	status(t, mcpPost(client, readerToken, current, listProjects), http.StatusUnauthorized)
+	status(t, mcpPost(client, readerToken, current, "list_projects", listProjects), http.StatusUnauthorized)
 }

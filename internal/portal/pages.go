@@ -36,6 +36,8 @@ type consentView struct {
 	RequestID    string
 	ClientID     string
 	ConsentProof string
+	ReadProjects bool
+	ReadPages    bool
 }
 
 type registrationView struct {
@@ -62,4 +64,17 @@ func page(w http.ResponseWriter, status int, name string, data any) {
 	if err := views.ExecuteTemplate(w, name, data); err != nil {
 		slog.Error("render portal page", "template", name)
 	}
+}
+
+func (p *handler) getPage(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.require(w, r)
+	if !ok {
+		return
+	}
+	result, err := p.projects.GetPage(r.Context(), session.Principal(), r.PathValue("page"), r.PathValue("project"))
+	if err != nil {
+		projectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

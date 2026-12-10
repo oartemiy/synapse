@@ -107,7 +107,7 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	pending := recipient.request(http.MethodGet, invitations, "", "", nil)
 	status(t, pending, http.StatusOK)
 	items := decode[[]projects.Invitation](t, pending)
-	if len(items) != 1 || items[0].ProjectName != "Private project" || items[0].ProjectID != strings.TrimPrefix(projectPage, "/projects/") {
+	if len(items) != 1 || items[0].ProjectName != "Private project" || items[0].ProjectID != strings.TrimPrefix(projectPage, "/projects/") || items[0].Role != acl.Viewer {
 		t.Fatalf("unexpected pending invitations: %+v", items)
 	}
 	var projectVersion, invitationVersion int
@@ -187,4 +187,30 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	if list := strings.TrimSpace(get(recipient, invitations, http.StatusOK)); list != "[]" {
 		t.Fatalf("consumed invitation still appears in the inbox: %s", list)
 	}
+
+	// Race acceptance with revocation of the same invitation. Whichever
+	// transaction wins, neither the invitation nor membership may survive.
+	for range 8 {
+		api(owner, http.MethodDelete, membership, "", http.StatusNoContent)
+		racing := pendingAgain()
+		racePath := invitations + "/" + racing.ID + "/accept"
+		start := make(chan struct{})
+		accepted, revoked := make(chan int, 1), make(chan int, 1)
+		go func() {
+			<-start
+			accepted <- recipient.request(http.MethodPost, racePath, "", "", map[string]string{"X-CSRF-Token": csrf(recipient)}).Code
+		}()
+		go func() {
+			<-start
+			revoked <- admin.request(http.MethodDelete, membership, "", "", map[string]string{"X-CSRF-Token": csrf(admin)}).Code
+		}()
+		close(start)
+		if acceptStatus, revokeStatus := <-accepted, <-revoked; revokeStatus != http.StatusNoContent ||
+			(acceptStatus != http.StatusNoContent && acceptStatus != http.StatusNotFound) {
+			t.Fatalf("concurrent acceptance and revocation returned %d, %d", acceptStatus, revokeStatus)
+		}
+		get(recipient, projectAPI, http.StatusNotFound)
+		api(recipient, http.MethodPost, racePath, "", http.StatusNotFound)
+	}
+
 }

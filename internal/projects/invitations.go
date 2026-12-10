@@ -12,27 +12,27 @@ import (
 var ErrInvitationConflict = errors.New("user already has access or a pending invitation")
 
 type Invitation struct {
-	ID          string `json:"id"`
-	ProjectID   string `json:"project_id"`
-	ProjectName string `json:"project_name"`
+	ID          string          `json:"id"`
+	ProjectID   string          `json:"project_id"`
+	ProjectName string          `json:"project_name"`
+	Role        acl.ProjectRole `json:"role"`
 }
 
-func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, username string) (Invitation, error) {
+func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, username string, role acl.ProjectRole) (Invitation, error) {
 	if strings.ContainsRune(projectID, 0) {
 		return Invitation{}, ErrNotFound
 	}
 
+	if role == "" {
+		role = acl.Viewer
+	}
+
 	var invitation Invitation
-	err := s.repository.WithInvitationTransaction(ctx, func(tx InvitationTransaction) error {
-		// Serialize invitation creation, acceptance and revocation for this project.
-		project, err := tx.LockProject(ctx, projectID)
-		if err != nil {
-			return err
-		}
-		if !acl.CanInviteProjectMember(actor, project.OwnerID) {
+	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx MembershipTransaction) error {
+		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.ManageProjectMembers) {
 			return ErrNotFound
 		}
-		if !identity.ValidUsername(username) {
+		if !acl.ValidProjectRole(role) || !identity.ValidUsername(username) {
 			return ErrInvalid
 		}
 		recipient, err := tx.FindInviteeID(ctx, username)
@@ -42,13 +42,16 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 		if recipient == project.OwnerID {
 			return ErrInvitationConflict
 		}
-		id, err := tx.CreateInvitation(ctx, project.ID, recipient)
+		id, err := tx.CreateInvitation(ctx, recipient, role)
 		if err != nil {
 			return err
 		}
-		invitation = Invitation{ID: id, ProjectID: project.ID, ProjectName: project.Name}
+		invitation = Invitation{ID: id, ProjectID: project.ID, ProjectName: project.Name, Role: role}
 		return nil
 	})
+	if errors.Is(err, ErrProjectNotFound) {
+		return Invitation{}, ErrNotFound
+	}
 	if err != nil {
 		return Invitation{}, err
 	}
@@ -64,5 +67,5 @@ func (s *Service) AcceptInvitation(ctx context.Context, actor acl.Principal, id 
 		return "", ErrNotFound
 	}
 
-	return s.repository.GrantMembershipFromInvitation(ctx, id, actor.ID, acl.ProjectRead)
+	return s.repository.GrantMembershipFromInvitation(ctx, id, actor.ID)
 }

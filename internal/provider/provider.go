@@ -49,7 +49,7 @@ func NewWithRepository(ctx context.Context, repository Repository, cfg config.Co
 	}
 	scopes := []string{oidc.ScopeOpenID, oidc.ScopeProfile}
 	if store.mcpResource != "" {
-		scopes = append(scopes, config.ProjectsReadScope)
+		scopes = append(scopes, config.MCPScopes()...)
 	}
 	p, err := op.NewProvider(&op.Config{
 		CryptoKey: cryptoKey, CryptoKeyId: store.signing.ID(), CodeMethodS256: true,

@@ -14,16 +14,17 @@ import (
 const acceptProjectInvitation = `-- name: AcceptProjectInvitation :one
 WITH consumed AS (
     DELETE FROM project_invitations i
-    WHERE i.id = $2
-        AND i.invitee_id = $3
+    WHERE i.id = $1
+        AND i.invitee_id = $2
     RETURNING
         project_id,
-        invitee_id)
-INSERT INTO project_memberships(project_id, user_id, permission)
+        invitee_id,
+        role)
+INSERT INTO project_memberships(project_id, user_id, role)
 SELECT
     project_id,
     invitee_id,
-    $1
+    role
 FROM
     consumed
 RETURNING
@@ -31,23 +32,23 @@ RETURNING
 `
 
 type AcceptProjectInvitationParams struct {
-	Permission string
-	ID         pgtype.UUID
-	InviteeID  pgtype.UUID
+	ID        pgtype.UUID
+	InviteeID pgtype.UUID
 }
 
 func (q *Queries) AcceptProjectInvitation(ctx context.Context, arg AcceptProjectInvitationParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.Permission, arg.ID, arg.InviteeID)
+	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.ID, arg.InviteeID)
 	var project_id pgtype.UUID
 	err := row.Scan(&project_id)
 	return project_id, err
 }
 
 const createProjectInvitation = `-- name: CreateProjectInvitation :one
-INSERT INTO project_invitations(project_id, invitee_id)
+INSERT INTO project_invitations(project_id, invitee_id, role)
 SELECT
     $1::uuid,
-    $2::uuid
+    $2::uuid,
+    $3::text
 WHERE
     NOT EXISTS (
         SELECT
@@ -67,10 +68,11 @@ RETURNING
 type CreateProjectInvitationParams struct {
 	ProjectID pgtype.UUID
 	InviteeID pgtype.UUID
+	Role      string
 }
 
 func (q *Queries) CreateProjectInvitation(ctx context.Context, arg CreateProjectInvitationParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, createProjectInvitation, arg.ProjectID, arg.InviteeID)
+	row := q.db.QueryRow(ctx, createProjectInvitation, arg.ProjectID, arg.InviteeID, arg.Role)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -96,7 +98,8 @@ const listProjectInvitations = `-- name: ListProjectInvitations :many
 SELECT
     i.id,
     i.project_id,
-    p.name AS project_name
+    p.name AS project_name,
+    i.role
 FROM
     project_invitations i
     JOIN projects p ON p.id = i.project_id
@@ -111,6 +114,7 @@ type ListProjectInvitationsRow struct {
 	ID          pgtype.UUID
 	ProjectID   pgtype.UUID
 	ProjectName string
+	Role        string
 }
 
 func (q *Queries) ListProjectInvitations(ctx context.Context, inviteeID pgtype.UUID) ([]ListProjectInvitationsRow, error) {
@@ -122,7 +126,12 @@ func (q *Queries) ListProjectInvitations(ctx context.Context, inviteeID pgtype.U
 	var items []ListProjectInvitationsRow
 	for rows.Next() {
 		var i ListProjectInvitationsRow
-		if err := rows.Scan(&i.ID, &i.ProjectID, &i.ProjectName); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.Role,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

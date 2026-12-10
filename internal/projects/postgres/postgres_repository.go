@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/oartemiy/synapse/internal/acl"
@@ -22,24 +23,37 @@ type postgresRepository struct {
 	queries *db.Queries
 }
 
-type postgresTransaction struct {
-	queries *db.Queries
+type projectMemberships struct {
+	queries   *db.Queries
+	projectID pgtype.UUID
 }
 
 var (
 	_ projects.Repository            = (*postgresRepository)(nil)
-	_ projects.InvitationTransaction = (*postgresTransaction)(nil)
+	_ projects.MembershipTransaction = (*projectMemberships)(nil)
 )
 
-func (r *postgresRepository) WithInvitationTransaction(ctx context.Context, run func(projects.InvitationTransaction) error) error {
-	return r.withTransaction(ctx, func(tx *postgresTransaction) error {
-		return run(tx)
+func (r *postgresRepository) WithLockedProject(
+	ctx context.Context, projectID string, run func(projects.LockedProject, projects.MembershipTransaction) error,
+) error {
+	return r.withMembershipTransaction(ctx, func(queries *db.Queries) error {
+		row, err := queries.LockProject(ctx, database.ParseID(projectID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return projects.ErrProjectNotFound
+		}
+		if err != nil {
+			return err
+		}
+
+		project := projects.LockedProject{ID: database.FormatID(row.ID), Name: row.Name, OwnerID: database.FormatID(row.OwnerID)}
+		return run(project, &projectMemberships{queries: queries, projectID: row.ID})
 	})
 }
 
-func (r *postgresRepository) withTransaction(ctx context.Context, run func(*postgresTransaction) error) error {
-	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		return run(&postgresTransaction{queries: r.queries.WithTx(tx)})
+func (r *postgresRepository) withMembershipTransaction(ctx context.Context, run func(*db.Queries) error) error {
+	// The statement after acquiring the project lock must see changes committed by the prior holder.
+	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		return run(r.queries.WithTx(tx))
 	})
 }
 
@@ -60,7 +74,7 @@ func (r *postgresRepository) ListRelationships(ctx context.Context, userID strin
 	relationships := make([]projects.ProjectRelationship, 0, len(rows))
 	for _, row := range rows {
 		relationships = append(relationships, projects.ProjectRelationship{
-			Project: fromRow(row.Project), Permission: acl.ProjectPermission(row.Permission),
+			Project: fromRow(row.Project), Role: acl.ProjectRole(row.Role),
 		})
 	}
 	return relationships, nil
@@ -72,13 +86,13 @@ func (r *postgresRepository) GetRelationship(ctx context.Context, projectID, use
 		return projects.ProjectRelationship{}, lookupError(err)
 	}
 	return projects.ProjectRelationship{
-		Project: fromRow(row.Project), Permission: acl.ProjectPermission(row.Permission),
+		Project: fromRow(row.Project), Role: acl.ProjectRole(row.Role),
 	}, nil
 }
 
-func (r *postgresRepository) UpdateMemberPermission(ctx context.Context, projectID, userID string, permission acl.ProjectPermission) error {
-	count, err := r.queries.UpdateProjectPermission(ctx, db.UpdateProjectPermissionParams{
-		ProjectID: database.ParseID(projectID), UserID: database.ParseID(userID), Permission: string(permission),
+func (tx *projectMemberships) UpdateMemberRole(ctx context.Context, userID string, role acl.ProjectRole) error {
+	count, err := tx.queries.UpdateProjectMemberRole(ctx, db.UpdateProjectMemberRoleParams{
+		ProjectID: tx.projectID, UserID: database.ParseID(userID), Role: string(role),
 	})
 	if err == nil && count == 0 {
 		return projects.ErrNotFound
@@ -86,30 +100,16 @@ func (r *postgresRepository) UpdateMemberPermission(ctx context.Context, project
 	return err
 }
 
-func (tx *postgresTransaction) LockProject(ctx context.Context, projectID string) (projects.LockedProject, error) {
-	row, err := tx.queries.LockProject(ctx, database.ParseID(projectID))
-	if err != nil {
-		return projects.LockedProject{}, lookupError(err)
+func (tx *projectMemberships) RevokeAccess(ctx context.Context, userID string) error {
+	id := database.ParseID(userID)
+	if err := tx.queries.DeleteProjectInvitation(ctx, db.DeleteProjectInvitationParams{
+		ProjectID: tx.projectID, InviteeID: id,
+	}); err != nil {
+		return err
 	}
-	return projects.LockedProject{ID: database.FormatID(row.ID), Name: row.Name, OwnerID: database.FormatID(row.OwnerID)}, nil
-}
-
-func (r *postgresRepository) RevokeAccess(ctx context.Context, projectID, userID string) error {
-	return r.withTransaction(ctx, func(tx *postgresTransaction) error {
-		if _, err := tx.LockProject(ctx, projectID); errors.Is(err, projects.ErrNotFound) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		if err := tx.deleteInvitation(ctx, projectID, userID); err != nil {
-			return err
-		}
-		return tx.deleteMembership(ctx, projectID, userID)
+	return tx.queries.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{
+		ProjectID: tx.projectID, UserID: id,
 	})
-}
-
-func (tx *postgresTransaction) deleteMembership(ctx context.Context, projectID, userID string) error {
-	return tx.queries.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{ProjectID: database.ParseID(projectID), UserID: database.ParseID(userID)})
 }
 
 func lookupError(err error) error {

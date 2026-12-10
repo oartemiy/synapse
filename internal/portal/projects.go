@@ -54,18 +54,29 @@ func (p *handler) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, result)
 }
 
-func (p *handler) updateProjectPermission(w http.ResponseWriter, r *http.Request) {
+func (p *handler) updateProjectMember(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
 	}
 	var input struct {
-		Permission acl.ProjectPermission `json:"permission"`
+		Permission *string          `json:"permission"`
+		Role       *acl.ProjectRole `json:"role"`
 	}
 	if !readJSON(w, r, &input) {
 		return
 	}
-	err := p.projects.UpdateMemberPermission(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"), input.Permission)
+	ctx, actor := r.Context(), session.Principal()
+	projectID, userID := r.PathValue("project"), r.PathValue("user")
+	var err error
+	switch {
+	case input.Permission != nil && input.Role == nil:
+		err = p.projects.ConfirmLegacyMemberRead(ctx, actor, projectID, userID, *input.Permission)
+	case input.Role != nil && input.Permission == nil:
+		err = p.projects.UpdateMemberRole(ctx, actor, projectID, userID, *input.Role)
+	default:
+		err = projects.ErrInvalid
+	}
 	if err != nil {
 		projectError(w, err)
 		return
@@ -73,12 +84,12 @@ func (p *handler) updateProjectPermission(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (p *handler) revokeProjectPermission(w http.ResponseWriter, r *http.Request) {
+func (p *handler) revokeProjectMembership(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
 	}
-	err := p.projects.RevokePermission(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"))
+	err := p.projects.RevokeMembership(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"))
 	if err != nil {
 		projectError(w, err)
 		return

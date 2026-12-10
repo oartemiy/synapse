@@ -21,7 +21,7 @@ WITH related AS (
         user_id = sqlc.arg(user_id))
 SELECT
     sqlc.embed(p),
-    COALESCE(m.permission, '')::text AS permission
+    COALESCE(m.role, '')::text AS role
 FROM
     related
     JOIN projects p ON p.id = related.project_id
@@ -34,7 +34,7 @@ FROM
 -- name: GetProjectRelationship :one
 SELECT
     sqlc.embed(p),
-    COALESCE(m.permission, '')::text AS permission
+    COALESCE(m.role, '')::text AS role
 FROM
     projects p
     LEFT JOIN project_memberships m ON m.project_id = p.id
@@ -42,11 +42,11 @@ FROM
 WHERE
     p.id = sqlc.arg(project_id);
 
--- name: UpdateProjectPermission :execrows
+-- name: UpdateProjectMemberRole :execrows
 UPDATE
     project_memberships
 SET
-    permission = sqlc.arg(permission)
+    role = sqlc.arg(role)
 WHERE
     project_id = sqlc.arg(project_id)
     AND project_memberships.user_id = sqlc.arg(user_id);

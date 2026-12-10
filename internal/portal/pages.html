@@ -52,7 +52,11 @@
 <body>
 <main>
 <h1>Authorize {{.ClientID}}</h1>
-<p>Allow this client to read the list of projects visible to {{.User.Username}}?</p>
+<p>Allow this client to access the following as {{.User.Username}}?</p>
+<ul>
+  {{if .ReadProjects}}<li>List projects you can access.</li>{{end}}
+  {{if .ReadPages}}<li>Read pages in projects you can access.</li>{{end}}
+</ul>
 <form method="post" action="/oidc/consent">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="request_id" value="{{.RequestID}}">

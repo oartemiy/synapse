@@ -13,12 +13,13 @@ func (p *handler) inviteAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Username string `json:"username"`
+		Username string          `json:"username"`
+		Role     acl.ProjectRole `json:"role"`
 	}
 	if !readJSON(w, r, &input) {
 		return
 	}
-	invitation, err := p.projects.Invite(r.Context(), session.Principal(), r.PathValue("project"), input.Username)
+	invitation, err := p.projects.Invite(r.Context(), session.Principal(), r.PathValue("project"), input.Username, input.Role)
 	if err != nil {
 		projectError(w, err)
 		return
@@ -83,7 +84,7 @@ func (p *handler) projectPage(w http.ResponseWriter, r *http.Request) {
 	}
 	page(w, http.StatusOK, "project", projectView{
 		CSRF: p.browser(w, r), Project: project, Invited: r.URL.Query().Get("invited") == "1",
-		CanInvite: acl.CanInviteProjectMember(actor, project.OwnerID),
+		CanInvite: acl.CanAccessProject(actor, project.OwnerID, "", acl.ManageProjectMembers),
 	})
 }
 
@@ -105,7 +106,7 @@ func (p *handler) inviteForm(w http.ResponseWriter, r *http.Request) {
 	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
 		return
 	}
-	invitation, err := p.projects.Invite(r.Context(), session.Principal(), r.PathValue("project"), r.PostForm.Get("username"))
+	invitation, err := p.projects.Invite(r.Context(), session.Principal(), r.PathValue("project"), r.PostForm.Get("username"), "")
 	if err != nil {
 		projectError(w, err)
 		return

@@ -7,10 +7,11 @@ WHERE
     username = $1;
 
 -- name: CreateProjectInvitation :one
-INSERT INTO project_invitations(project_id, invitee_id)
+INSERT INTO project_invitations(project_id, invitee_id, role)
 SELECT
     sqlc.arg(project_id)::uuid,
-    sqlc.arg(invitee_id)::uuid
+    sqlc.arg(invitee_id)::uuid,
+    sqlc.arg(role)::text
 WHERE
     NOT EXISTS (
         SELECT
@@ -30,7 +31,8 @@ RETURNING
 SELECT
     i.id,
     i.project_id,
-    p.name AS project_name
+    p.name AS project_name,
+    i.role
 FROM
     project_invitations i
     JOIN projects p ON p.id = i.project_id
@@ -59,12 +61,13 @@ WITH consumed AS (
         AND i.invitee_id = sqlc.arg(invitee_id)
     RETURNING
         project_id,
-        invitee_id)
-INSERT INTO project_memberships(project_id, user_id, permission)
+        invitee_id,
+        role)
+INSERT INTO project_memberships(project_id, user_id, role)
 SELECT
     project_id,
     invitee_id,
-    sqlc.arg(permission)
+    role
 FROM
     consumed
 RETURNING

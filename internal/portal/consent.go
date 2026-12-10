@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"slices"
 
+	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/provider"
 )
@@ -20,6 +22,8 @@ func renderConsent(w http.ResponseWriter, pending *provider.AuthRequest, session
 	page(w, http.StatusOK, "consent", consentView{
 		User: session.User, ClientID: pending.GetClientID(), RequestID: pending.GetID(), CSRF: browser,
 		ConsentProof: consentProof(browser, pending.GetID(), session.ID),
+		ReadProjects: slices.Contains(pending.GetScopes(), config.ProjectsReadScope),
+		ReadPages:    slices.Contains(pending.GetScopes(), config.PagesReadScope),
 	})
 }
 
