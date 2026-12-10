@@ -79,6 +79,7 @@ FROM
         AND m.user_id = $1
 WHERE
     p.id = $2
+    AND (p.owner_id = $1 OR m.user_id IS NOT NULL)
 `
 
 type GetProjectRelationshipParams struct {

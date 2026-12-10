@@ -86,8 +86,8 @@ func (p *handler) attachmentView(w http.ResponseWriter, r *http.Request, actor a
 }
 
 func (p *handler) attachArtifactForm(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
+	session, ok := p.requireFormWrite(w, r)
+	if !ok {
 		return
 	}
 	projectID, pageID := r.PathValue("project"), r.PathValue("page")

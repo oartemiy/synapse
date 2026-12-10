@@ -12,7 +12,10 @@ import (
 	"github.com/oartemiy/synapse/internal/projects"
 )
 
-const maxUploadFieldBytes = 256
+const (
+	maxUploadFieldBytes = 256
+	uploadBodyLimit     = projects.MaxArtifactBytes + 64*1024
+)
 
 func newUploadKey() string {
 	var token [16]byte
@@ -20,12 +23,19 @@ func newUploadKey() string {
 	return hex.EncodeToString(token[:])
 }
 
-func (p *handler) uploadArtifact(w http.ResponseWriter, r *http.Request) {
+func (p *handler) uploadArtifactAPI(w http.ResponseWriter, r *http.Request) {
+	p.uploadArtifact(w, r, false)
+}
+
+func (p *handler) uploadArtifactForm(w http.ResponseWriter, r *http.Request) {
+	p.uploadArtifact(w, r, true)
+}
+
+func (p *handler) uploadArtifact(w http.ResponseWriter, r *http.Request, form bool) {
 	session, ok := p.require(w, r)
 	if !ok {
 		return
 	}
-	form := r.Pattern == uploadArtifactForm
 	if !form && !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
 	}
@@ -36,7 +46,7 @@ func (p *handler) uploadArtifact(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Too many concurrent uploads", http.StatusServiceUnavailable)
 		return
 	}
-	if r.ContentLength > UploadBodyLimit {
+	if r.ContentLength > uploadBodyLimit {
 		http.Error(w, "Upload too large", http.StatusRequestEntityTooLarge)
 		return
 	}

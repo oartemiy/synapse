@@ -21,8 +21,10 @@ func (s *Service) Login(ctx context.Context, username, password, old string) (st
 	if old != "" {
 		previousDigest = Digest(old)
 	}
-	err = s.sessions.Rotate(ctx, previousDigest, Digest(raw), userID, time.Now().Add(s.ttl))
-	return raw, err
+	if err := s.sessions.Rotate(ctx, previousDigest, Digest(raw), userID, time.Now().Add(s.ttl)); err != nil {
+		return "", err
+	}
+	return raw, nil
 }
 
 func (s *Service) Session(ctx context.Context, raw string) (Session, error) {
@@ -33,5 +35,8 @@ func (s *Service) Session(ctx context.Context, raw string) (Session, error) {
 }
 
 func (s *Service) Logout(ctx context.Context, raw string) error {
+	if raw == "" {
+		return nil
+	}
 	return s.sessions.Delete(ctx, Digest(raw))
 }

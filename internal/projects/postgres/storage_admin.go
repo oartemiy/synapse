@@ -17,10 +17,8 @@ var ErrStorageConflict = errors.New("storage connection or project default alrea
 
 // AttachStorage is an operator operation. It uses the same project lock as artifact publication.
 func AttachStorage(ctx context.Context, pool *pgxpool.Pool, projectID string, connection projects.StorageConnection) (projects.StorageConnection, error) {
-	q := db.New(pool)
 	var attached projects.StorageConnection
-	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		queries := q.WithTx(tx)
+	err := withProjectTransaction(ctx, pool, func(queries *db.Queries) error {
 		project, err := queries.LockProject(ctx, database.ParseID(projectID))
 		if err != nil {
 			return lookupError(err)

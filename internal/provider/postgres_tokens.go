@@ -6,6 +6,7 @@ import (
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/database"
 	db "github.com/oartemiy/synapse/internal/database/sqlc"
+	"github.com/oartemiy/synapse/internal/identity"
 )
 
 func (r *postgresRepository) IssueAccessToken(ctx context.Context, issuance TokenIssuance) error {
@@ -17,17 +18,12 @@ func (r *postgresRepository) IssueAccessToken(ctx context.Context, issuance Toke
 
 func (r *postgresRepository) AccessToken(ctx context.Context, id string) (AccessToken, error) {
 	row, err := r.queries.AccessToken(ctx, id)
-	return AccessToken{Subject: database.FormatID(row.UserID), ClientID: row.ClientID, Resource: row.Resource, Scopes: row.Scopes}, lookupError(err)
-}
-
-func (r *postgresRepository) ResourceToken(ctx context.Context, id, resource string) (ResourceGrant, error) {
-	row, err := r.queries.ResourceToken(ctx, db.ResourceTokenParams{ID: id, Resource: resource})
 	if err != nil {
-		return ResourceGrant{}, lookupError(err)
+		return AccessToken{}, lookupError(err)
 	}
-	return ResourceGrant{
-		Actor:    acl.Principal{ID: database.FormatID(row.UserID), Role: acl.Role(row.Role)},
-		ClientID: row.ClientID, Scopes: row.Scopes, Expiration: row.ExpiresAt.Time,
+	return AccessToken{
+		User:     identity.User{ID: database.FormatID(row.UserID), Username: row.Username, Role: acl.Role(row.Role)},
+		ClientID: row.ClientID, Scopes: row.Scopes, Resource: row.Resource, ExpiresAt: row.ExpiresAt.Time,
 	}, nil
 }
 

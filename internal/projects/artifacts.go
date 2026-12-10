@@ -167,14 +167,14 @@ func (s *Service) AttachArtifact(ctx context.Context, actor acl.Principal, proje
 }
 
 func (s *Service) OpenArtifact(ctx context.Context, actor acl.Principal, projectID, artifactID string) (Artifact, io.ReadCloser, error) {
-	record, project, backend, err := s.repository.ArtifactRelationship(ctx, projectID, artifactID, actor.ID)
+	record, err := s.repository.ArtifactRelationship(ctx, projectID, artifactID, actor.ID)
 	if err != nil {
 		return Artifact{}, nil, err
 	}
-	if !acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.ReadArtifact) {
+	if !acl.CanAccessProject(actor, record.OwnerID, record.Role, acl.ReadArtifact) {
 		return Artifact{}, nil, ErrNotFound
 	}
-	store := s.storage[backend]
+	store := s.storage[record.BackendKey]
 	if store == nil {
 		return Artifact{}, nil, ErrStorageOffline
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/oartemiy/synapse/internal/identity"
 )
 
 var ErrNotFound = errors.New("OIDC state not found")
@@ -22,10 +24,11 @@ type StoredRequest struct {
 }
 
 type AccessToken struct {
-	Subject  string
-	ClientID string
-	Resource string
-	Scopes   []string
+	User      identity.User
+	ClientID  string
+	Resource  string
+	Scopes    []string
+	ExpiresAt time.Time
 }
 
 type TokenIssuance struct {
@@ -46,12 +49,10 @@ type Repository interface {
 	RequestByCode(ctx context.Context, codeDigest string) (StoredRequest, error)
 	CompleteRequest(ctx context.Context, id, browserID, sessionID string) error
 	SaveCode(ctx context.Context, id, browserID, codeDigest string) error
-	DeleteRequest(ctx context.Context, id string) error
 	DeclineRequest(ctx context.Context, id, browserID string) error
 	// IssueAccessToken consumes the authorization code and inserts the token atomically.
 	IssueAccessToken(ctx context.Context, issuance TokenIssuance) error
 	AccessToken(ctx context.Context, id string) (AccessToken, error)
-	ResourceToken(ctx context.Context, id, resource string) (ResourceGrant, error)
 	UsernameBySubject(ctx context.Context, subject string) (string, error)
 	RevokeToken(ctx context.Context, id, clientID string) error
 	Purge(ctx context.Context) error

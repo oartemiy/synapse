@@ -56,15 +56,19 @@ func run(ctx context.Context, args []string) error {
 	if err := database.Migrate(startup, pool); err != nil {
 		return errors.New("database migration failed")
 	}
-	if len(args) > 0 && args[0] == "storage" {
+	switch {
+	case len(args) == 0:
+		return runPortal(ctx, startup, pool)
+	case args[0] == "migrate":
+		return nil
+	case args[0] == "create-admin":
+		return createAdmin(ctx, identitypostgres.NewService(pool, 0), args[1])
+	default:
 		return storageCommand(ctx, pool, args[1:])
 	}
-	if len(args) == 1 {
-		return nil
-	}
-	if len(args) == 2 {
-		return createAdmin(ctx, identitypostgres.NewService(pool, 0), args[1])
-	}
+}
+
+func runPortal(ctx, startup context.Context, pool *pgxpool.Pool) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -83,28 +87,45 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("configure OIDC provider: %w", err)
 	}
-	go purge(ctx, ids, oidc)
 	server := &http.Server{
 		Addr: cfg.Listen, Handler: app.NewHandler(cfg, ids, projectService, oidc),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}
-	done := make(chan struct{})
+	purgeContext, stopPurge := context.WithCancel(ctx)
+	purgeDone := make(chan struct{})
 	go func() {
-		defer close(done)
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			slog.Error("HTTP shutdown", "error", err)
-		}
+		defer close(purgeDone)
+		purge(purgeContext, ids, oidc)
 	}()
 	slog.Info("portal listening", "issuer", cfg.Issuer)
-	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	err = serveHTTP(ctx, server)
+	stopPurge()
+	<-purgeDone
+	return err
+}
+
+func serveHTTP(ctx context.Context, server *http.Server) error {
+	listenDone := make(chan error, 1)
+	go func() {
+		err := server.ListenAndServe()
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		listenDone <- err
+	}()
+	select {
+	case err := <-listenDone:
 		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		err := server.Shutdown(shutdown)
+		if err != nil {
+			err = errors.Join(err, server.Close())
+		}
+		return errors.Join(err, <-listenDone)
 	}
-	<-done
-	return nil
 }
 
 func purge(ctx context.Context, ids *identity.Service, oidc *provider.Provider) {

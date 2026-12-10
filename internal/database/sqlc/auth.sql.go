@@ -14,12 +14,17 @@ import (
 const accessToken = `-- name: AccessToken :one
 SELECT
   s.user_id,
+  u.username,
+  ur.role,
   t.scopes,
   t.client_id,
-  t.resource
+  t.resource,
+  t.expires_at
 FROM
   oidc_access_tokens t
   JOIN sessions s ON s.id = t.session_id
+  JOIN users u ON u.id = s.user_id
+  JOIN user_roles ur ON ur.user_id = s.user_id
 WHERE
   t.id = $1
   AND t.expires_at > now()
@@ -27,10 +32,13 @@ WHERE
 `
 
 type AccessTokenRow struct {
-	UserID   pgtype.UUID
-	Scopes   []string
-	ClientID string
-	Resource string
+	UserID    pgtype.UUID
+	Username  string
+	Role      string
+	Scopes    []string
+	ClientID  string
+	Resource  string
+	ExpiresAt pgtype.Timestamptz
 }
 
 func (q *Queries) AccessToken(ctx context.Context, id string) (AccessTokenRow, error) {
@@ -38,9 +46,12 @@ func (q *Queries) AccessToken(ctx context.Context, id string) (AccessTokenRow, e
 	var i AccessTokenRow
 	err := row.Scan(
 		&i.UserID,
+		&i.Username,
+		&i.Role,
 		&i.Scopes,
 		&i.ClientID,
 		&i.Resource,
+		&i.ExpiresAt,
 	)
 	return i, err
 }
@@ -184,16 +195,6 @@ func (q *Queries) DeclineRequest(ctx context.Context, arg DeclineRequestParams) 
 	return result.RowsAffected(), nil
 }
 
-const deleteRequest = `-- name: DeleteRequest :exec
-DELETE FROM oidc_requests
-WHERE id = $1
-`
-
-func (q *Queries) DeleteRequest(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, deleteRequest, id)
-	return err
-}
-
 const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions
 WHERE id = $1
@@ -206,11 +207,9 @@ func (q *Queries) DeleteSession(ctx context.Context, id string) error {
 
 const issueAccessToken = `-- name: IssueAccessToken :execrows
 WITH redeemed AS (
-  UPDATE
+  DELETE FROM
     oidc_requests r
-  SET
-    consumed = TRUE
-  FROM
+  USING
     sessions s
   WHERE
     r.id = $6
@@ -382,50 +381,6 @@ func (q *Queries) RequestByID(ctx context.Context, id string) (RequestByIDRow, e
 	return i, err
 }
 
-const resourceToken = `-- name: ResourceToken :one
-SELECT
-  s.user_id,
-  ur.role,
-  t.client_id,
-  t.scopes,
-  t.expires_at
-FROM
-  oidc_access_tokens t
-  JOIN sessions s ON s.id = t.session_id
-  JOIN user_roles ur ON ur.user_id = s.user_id
-WHERE
-  t.id = $1
-  AND t.resource = $2
-  AND t.expires_at > now()
-  AND s.expires_at > now()
-`
-
-type ResourceTokenParams struct {
-	ID       string
-	Resource string
-}
-
-type ResourceTokenRow struct {
-	UserID    pgtype.UUID
-	Role      string
-	ClientID  string
-	Scopes    []string
-	ExpiresAt pgtype.Timestamptz
-}
-
-func (q *Queries) ResourceToken(ctx context.Context, arg ResourceTokenParams) (ResourceTokenRow, error) {
-	row := q.db.QueryRow(ctx, resourceToken, arg.ID, arg.Resource)
-	var i ResourceTokenRow
-	err := row.Scan(
-		&i.UserID,
-		&i.Role,
-		&i.ClientID,
-		&i.Scopes,
-		&i.ExpiresAt,
-	)
-	return i, err
-}
-
 const revokeToken = `-- name: RevokeToken :exec
 DELETE FROM oidc_access_tokens
 WHERE id = $1
@@ -439,6 +394,32 @@ type RevokeTokenParams struct {
 
 func (q *Queries) RevokeToken(ctx context.Context, arg RevokeTokenParams) error {
 	_, err := q.db.Exec(ctx, revokeToken, arg.ID, arg.ClientID)
+	return err
+}
+
+const rotateSession = `-- name: RotateSession :exec
+WITH previous AS (
+  DELETE FROM sessions AS previous_session
+  WHERE previous_session.id = $4
+)
+INSERT INTO sessions(id, user_id, expires_at)
+  VALUES ($1, $2, $3)
+`
+
+type RotateSessionParams struct {
+	NewID      string
+	UserID     pgtype.UUID
+	ExpiresAt  pgtype.Timestamptz
+	PreviousID string
+}
+
+func (q *Queries) RotateSession(ctx context.Context, arg RotateSessionParams) error {
+	_, err := q.db.Exec(ctx, rotateSession,
+		arg.NewID,
+		arg.UserID,
+		arg.ExpiresAt,
+		arg.PreviousID,
+	)
 	return err
 }
 
@@ -502,22 +483,6 @@ func (q *Queries) Session(ctx context.Context, id string) (SessionRow, error) {
 		&i.AuthenticatedAt,
 	)
 	return i, err
-}
-
-const startSession = `-- name: StartSession :exec
-INSERT INTO sessions(id, user_id, expires_at)
-  VALUES ($1, $2, $3)
-`
-
-type StartSessionParams struct {
-	ID        string
-	UserID    pgtype.UUID
-	ExpiresAt pgtype.Timestamptz
-}
-
-func (q *Queries) StartSession(ctx context.Context, arg StartSessionParams) error {
-	_, err := q.db.Exec(ctx, startSession, arg.ID, arg.UserID, arg.ExpiresAt)
-	return err
 }
 
 const storeKeys = `-- name: StoreKeys :exec

@@ -14,11 +14,16 @@ import (
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
+const defaultBodyLimit = 16 * 1024
+
 func NewHandler(cfg config.Config, accounts *identity.Service, projectService *projects.Service, oidc *provider.Provider) http.Handler {
 	mux := http.NewServeMux()
-	portal.Register(mux, cfg, accounts, members.NewCreator(accounts), projectService, oidc)
-	oidc.Register(mux)
-	projectmcp.Register(mux, cfg, projectService, mcpTokenVerifier(oidc), http.HandlerFunc(oidc.Discover))
+	mount := func(pattern string, handler http.Handler) {
+		mux.Handle(pattern, http.MaxBytesHandler(handler, defaultBodyLimit))
+	}
+	portal.Register(mux, mount, cfg, accounts, members.NewCreator(accounts), projectService, oidc)
+	oidc.Register(mount)
+	projectmcp.Register(mount, cfg, projectService, mcpTokenVerifier(oidc), http.HandlerFunc(oidc.Discover))
 	return applyHTTPPolicy(cfg, mux)
 }
 

@@ -44,7 +44,7 @@ func (tx *projectTransaction) CreateInvitation(ctx context.Context, inviteeID st
 func (r *postgresRepository) GrantMembershipFromInvitation(ctx context.Context, invitationID, userID string) (string, error) {
 	id, inviteeID := database.ParseID(invitationID), database.ParseID(userID)
 	var projectID string
-	err := r.withProjectTransaction(ctx, func(queries *db.Queries) error {
+	err := withProjectTransaction(ctx, r.pool, func(queries *db.Queries) error {
 		if _, err := queries.LockProjectForInvitation(ctx, db.LockProjectForInvitationParams{
 			ID: id, InviteeID: inviteeID,
 		}); err != nil {

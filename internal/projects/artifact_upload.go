@@ -42,74 +42,96 @@ func (s *Service) UploadArtifact(ctx context.Context, actor acl.Principal, proje
 		return Artifact{}, false, err
 	}
 	name := strings.TrimSpace(upload.Filename)
-	if !validFilename(upload.Filename) || !validFilename(name) || !compactID.MatchString(upload.Key) {
+	if upload.Content == nil || !validFilename(upload.Filename) || !validFilename(name) || !compactID.MatchString(upload.Key) {
 		return Artifact{}, false, ErrInvalidArtifact
 	}
-	_, err := s.repository.FindUpload(ctx, projectID, actor.ID, upload.Key)
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	target, err := s.prepareUpload(ctx, projectID, actor.ID, upload)
+	if err != nil {
 		return Artifact{}, false, err
 	}
-	var store BlobStore
-	var destination StorageConnection
-	var key string
-	if errors.Is(err, ErrNotFound) {
-		destination, err = s.repository.SelectStorage(ctx, projectID, upload.StorageID)
-		if err != nil {
-			return Artifact{}, false, err
-		}
-		store = s.storage[destination.BackendKey]
-		if store == nil {
-			return Artifact{}, false, ErrStorageOffline
-		}
-		var entropy [16]byte
-		rand.Read(entropy[:])
-		key = projectID + "/" + hex.EncodeToString(entropy[:])
-	}
-	bounded := &io.LimitedReader{R: upload.Content, N: MaxArtifactBytes + 1}
-	checksum := sha256.New()
-	source := io.TeeReader(bounded, checksum)
-	written := false
-	preserve := false
-	defer func() {
-		if written && !preserve {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			if err := store.Delete(cleanup, key); err != nil {
-				slog.WarnContext(cleanup, "artifact candidate cleanup failed", "project_id", projectID)
-			}
-		}
-	}()
 
-	if store == nil {
+	source := newArtifactUploadStream(upload.Content)
+	if target.store == nil {
+		// A replay still reads the request so it can compare the original payload.
 		_, err = io.Copy(io.Discard, source)
 	} else {
-		err = store.Put(ctx, key, source)
-		written = err == nil
+		err = target.store.Put(ctx, target.key, source)
+		if err == nil {
+			defer target.discard(ctx, projectID)
+		}
 	}
-	if bounded.N == 0 {
-		return Artifact{}, false, ErrArtifactSize
+	if source.failure != nil {
+		// Preserve reader errors even when a storage implementation wraps them.
+		return Artifact{}, false, source.failure
 	}
 	if err != nil {
 		return Artifact{}, false, err
+	}
+	if !source.finished {
+		return Artifact{}, false, ErrStorageOffline
 	}
 	if err := ctx.Err(); err != nil {
 		return Artifact{}, false, err
 	}
 
-	digest := checksum.Sum(nil)
-	size := MaxArtifactBytes + 1 - bounded.N
-	fingerprint := sha256.Sum256(fmt.Appendf(nil, "%q\n%q\n%d\n%x", name, upload.StorageID, size, digest))
-	value := ArtifactRecord{
-		Artifact:  Artifact{ProjectID: projectID, StorageID: destination.ID, Filename: name, SizeBytes: size},
-		ObjectKey: key, CreatedBy: actor.ID, UploadKey: upload.Key, Checksum: digest, Fingerprint: fingerprint[:],
+	digest := source.checksum.Sum(nil)
+	fingerprint := sha256.Sum256(fmt.Appendf(nil, "%q\n%q\n%d\n%x", name, upload.StorageID, source.size, digest))
+	return s.publishUpload(ctx, actor, &target, ArtifactRecord{
+		Artifact:  Artifact{ProjectID: projectID, StorageID: target.connection.ID, Filename: name, SizeBytes: source.size},
+		ObjectKey: target.key, CreatedBy: actor.ID, UploadKey: upload.Key, Checksum: digest, Fingerprint: fingerprint[:],
+	})
+}
+
+// Every attempt writes to a separate key. Empty storage means that a previous
+// publication already exists and only the request fingerprint needs checking.
+type artifactUploadTarget struct {
+	connection StorageConnection
+	store      BlobStore
+	key        string
+	keep       bool
+}
+
+func (s *Service) prepareUpload(ctx context.Context, projectID, actorID string, upload ArtifactUpload) (artifactUploadTarget, error) {
+	_, err := s.repository.FindUpload(ctx, projectID, actorID, upload.Key)
+	if !errors.Is(err, ErrNotFound) {
+		return artifactUploadTarget{}, err
 	}
+	connection, err := s.repository.SelectStorage(ctx, projectID, upload.StorageID)
+	if err != nil {
+		return artifactUploadTarget{}, err
+	}
+	store := s.storage[connection.BackendKey]
+	if store == nil {
+		return artifactUploadTarget{}, ErrStorageOffline
+	}
+	var entropy [16]byte
+	rand.Read(entropy[:])
+	return artifactUploadTarget{
+		connection: connection,
+		store:      store,
+		key:        projectID + "/" + hex.EncodeToString(entropy[:]),
+	}, nil
+}
+
+func (target *artifactUploadTarget) discard(ctx context.Context, projectID string) {
+	if target.keep {
+		return
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := target.store.Delete(cleanup, target.key); err != nil {
+		slog.WarnContext(cleanup, "artifact candidate cleanup failed", "project_id", projectID)
+	}
+}
+
+func (s *Service) publishUpload(ctx context.Context, actor acl.Principal, target *artifactUploadTarget, value ArtifactRecord) (Artifact, bool, error) {
 	var result Artifact
 	var replay bool
-	err = s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadArtifact, acl.UploadArtifact, func(tx ProjectTransaction, canUpload bool) error {
+	err := s.withLockedProjectAccess(ctx, actor, value.ProjectID, acl.ReadArtifact, acl.UploadArtifact, func(tx ProjectTransaction, canUpload bool) error {
 		if !canUpload {
 			return ErrForbidden
 		}
-		previous, err := tx.FindUpload(ctx, actor.ID, upload.Key)
+		previous, err := tx.FindUpload(ctx, actor.ID, value.UploadKey)
 		switch {
 		case err == nil:
 			if !bytes.Equal(previous.Fingerprint, value.Fingerprint) {
@@ -120,19 +142,19 @@ func (s *Service) UploadArtifact(ctx context.Context, actor acl.Principal, proje
 		case !errors.Is(err, ErrNotFound):
 			return err
 		}
-		if !written {
+		if target.store == nil {
 			return ErrStorageOffline
 		}
-		current, err := tx.SelectStorage(ctx, destination.ID)
+		current, err := tx.SelectStorage(ctx, value.StorageID)
 		if err != nil {
 			return err
 		}
-		if current.BackendKey != destination.BackendKey {
+		if current.BackendKey != target.connection.BackendKey {
 			return ErrStorageOffline
 		}
 		result, err = tx.CreateArtifact(ctx, value)
-		// Only an error returned after a successful insert can mean an ambiguous commit.
-		preserve = err == nil
+		// Keep the object when a successful insert is followed by an ambiguous commit.
+		target.keep = err == nil
 		return err
 	})
 	if err != nil {

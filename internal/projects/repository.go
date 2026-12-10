@@ -23,6 +23,13 @@ type PageRelationship struct {
 	Role    acl.ProjectRole
 }
 
+type ArtifactRelationship struct {
+	ArtifactRecord
+	OwnerID    string
+	Role       acl.ProjectRole
+	BackendKey string
+}
+
 // ErrProjectNotFound means WithLockedProject could not acquire a lock because the project does not exist.
 var ErrProjectNotFound = errors.New("project not found")
 
@@ -35,12 +42,13 @@ type LockedProject struct {
 type Repository interface {
 	StorageConnections(ctx context.Context, projectID, userID string) (ProjectRelationship, []StorageConnection, error)
 	ListArtifactRecords(ctx context.Context, projectID, pageID, userID string, before Cursor, limit int32) (ProjectRelationship, []ArtifactItem, error)
-	ArtifactRelationship(ctx context.Context, projectID, artifactID, userID string) (ArtifactRecord, ProjectRelationship, string, error)
+	ArtifactRelationship(ctx context.Context, projectID, artifactID, userID string) (ArtifactRelationship, error)
 	FindUpload(ctx context.Context, projectID, userID, key string) (ArtifactRecord, error)
 	SelectStorage(ctx context.Context, projectID, storageID string) (StorageConnection, error)
 
 	Create(ctx context.Context, name, ownerID string) (Project, error)
 	ListRelationships(ctx context.Context, userID string) ([]ProjectRelationship, error)
+	// GetRelationship returns a project only if the user owns it or has a membership.
 	GetRelationship(ctx context.Context, projectID, userID string) (ProjectRelationship, error)
 	ListProjectPages(ctx context.Context, projectID, userID string) (ProjectPagesRelationship, error)
 	// GetPageRelationship scopes the lookup to expectedProjectID when it is supplied.

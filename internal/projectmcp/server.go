@@ -28,7 +28,7 @@ type ResourceGrant struct {
 type TokenVerifier func(context.Context, string, string) (ResourceGrant, error)
 
 func Register(
-	mux *http.ServeMux,
+	mount func(string, http.Handler),
 	cfg config.Config,
 	projectReader ProjectReader,
 	verifyResourceToken TokenVerifier,
@@ -43,8 +43,8 @@ func Register(
 		ScopesSupported: config.MCPScopes(), BearerMethodsSupported: []string{"header"},
 		ResourceName: "Synapse projects and pages",
 	}
-	mux.Handle(config.MCPMetadataPath, auth.ProtectedResourceMetadataHandler(metadata))
-	mux.Handle("GET /.well-known/oauth-authorization-server", discovery)
+	mount(config.MCPMetadataPath, auth.ProtectedResourceMetadataHandler(metadata))
+	mount("GET /.well-known/oauth-authorization-server", discovery)
 
 	server := newServer(projectReader)
 
@@ -78,11 +78,11 @@ func Register(
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	mux.HandleFunc(config.MCPPath, func(w http.ResponseWriter, r *http.Request) {
+	mount(config.MCPPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" && origin != cfg.Issuer {
 			http.Error(w, "Forbidden origin", http.StatusForbidden)
 			return
 		}
 		protected.ServeHTTP(w, r)
-	})
+	}))
 }

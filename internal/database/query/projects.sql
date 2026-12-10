@@ -40,7 +40,8 @@ FROM
     LEFT JOIN project_memberships m ON m.project_id = p.id
         AND m.user_id = sqlc.arg(user_id)
 WHERE
-    p.id = sqlc.arg(project_id);
+    p.id = sqlc.arg(project_id)
+    AND (p.owner_id = sqlc.arg(user_id) OR m.user_id IS NOT NULL);
 
 -- name: UpdateProjectMemberRole :execrows
 UPDATE

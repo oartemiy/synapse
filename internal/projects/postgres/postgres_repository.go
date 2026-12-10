@@ -36,7 +36,7 @@ var (
 func (r *postgresRepository) WithLockedProject(
 	ctx context.Context, projectID string, run func(projects.LockedProject, projects.ProjectTransaction) error,
 ) error {
-	return r.withProjectTransaction(ctx, func(queries *db.Queries) error {
+	return withProjectTransaction(ctx, r.pool, func(queries *db.Queries) error {
 		row, err := queries.LockProject(ctx, database.ParseID(projectID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return projects.ErrProjectNotFound
@@ -50,10 +50,10 @@ func (r *postgresRepository) WithLockedProject(
 	})
 }
 
-func (r *postgresRepository) withProjectTransaction(ctx context.Context, run func(*db.Queries) error) error {
+func withProjectTransaction(ctx context.Context, pool *pgxpool.Pool, run func(*db.Queries) error) error {
 	// The statement after acquiring the project lock must see changes committed by the prior holder.
-	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		return run(r.queries.WithTx(tx))
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		return run(db.New(tx))
 	})
 }
 
@@ -81,7 +81,11 @@ func (r *postgresRepository) ListRelationships(ctx context.Context, userID strin
 }
 
 func (r *postgresRepository) GetRelationship(ctx context.Context, projectID, userID string) (projects.ProjectRelationship, error) {
-	row, err := r.queries.GetProjectRelationship(ctx, db.GetProjectRelationshipParams{ProjectID: database.ParseID(projectID), UserID: database.ParseID(userID)})
+	return getProjectRelationship(ctx, r.queries, projectID, userID)
+}
+
+func getProjectRelationship(ctx context.Context, queries *db.Queries, projectID, userID string) (projects.ProjectRelationship, error) {
+	row, err := queries.GetProjectRelationship(ctx, db.GetProjectRelationshipParams{ProjectID: database.ParseID(projectID), UserID: database.ParseID(userID)})
 	if err != nil {
 		return projects.ProjectRelationship{}, lookupError(err)
 	}

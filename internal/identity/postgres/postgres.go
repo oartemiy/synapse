@@ -11,5 +11,5 @@ import (
 
 func NewService(pool *pgxpool.Pool, ttl time.Duration) *identity.Service {
 	queries := db.New(pool)
-	return identity.NewWithRepositories(&postgresUsers{queries: queries}, &postgresSessions{pool: pool, queries: queries}, ttl)
+	return identity.NewWithRepositories(&postgresUsers{queries: queries}, &postgresSessions{queries: queries}, ttl)
 }

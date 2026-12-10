@@ -39,6 +39,10 @@ func CanCreateProject(actor Principal) bool {
 	return isPortalMember(actor)
 }
 
+func CanManageOwnProjectInvitations(actor Principal) bool {
+	return isPortalMember(actor)
+}
+
 func CanAccessProject(actor Principal, ownerID string, membership ProjectRole, action ProjectAction) bool {
 	if !isPortalMember(actor) {
 		return false

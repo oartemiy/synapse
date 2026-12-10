@@ -12,50 +12,64 @@ type Finding struct {
 	Key  string
 }
 
-// Check scans only names owned by the local adapter. Stop all writers before
-// calling it, particularly when removing unreferenced objects.
+// Check scans only names owned by the local adapter. Stop writers before
+// removing unreferenced objects.
 func (s *Local) Check(ctx context.Context, keys []string, apply bool, report func(Finding)) error {
 	root, err := os.OpenRoot(s.directory)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
+
+	scan := func(observe func(Finding)) error {
+		return fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				if name != "." && !projectKey.MatchString(name) {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			object := strings.TrimSuffix(name, ".part")
+			if objectKey.MatchString(object) && entry.Type().IsRegular() {
+				kind := "unreferenced"
+				if object != name {
+					kind = "staged"
+				}
+				observe(Finding{Kind: kind, Key: name})
+			}
+			return nil
+		})
+	}
+	return reconcile(ctx, keys, apply, report, scan, root.Remove)
+}
+
+// Inventory must succeed before cleanup starts. Report the complete discrepancy
+// list first so an interrupted or failed inventory never deletes any objects.
+func reconcile(ctx context.Context, keys []string, apply bool, report func(Finding), scan func(func(Finding)) error, remove func(string) error) error {
 	expected := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		expected[key] = true
 	}
-	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	var removals []string
+	if err := scan(func(finding Finding) {
+		if expected[finding.Key] {
+			delete(expected, finding.Key)
+			return
 		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if name != "." && !projectKey.MatchString(name) {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		object := strings.TrimSuffix(name, ".part")
-		if !objectKey.MatchString(object) || !entry.Type().IsRegular() {
-			return nil
-		}
-		if expected[name] {
-			delete(expected, name)
-			return nil
-		}
-		kind := "unreferenced"
-		if object != name {
-			kind = "staged"
-		}
-		report(Finding{Kind: kind, Key: name})
+		report(finding)
 		if apply {
-			return root.Remove(name)
+			removals = append(removals, finding.Key)
 		}
-		return nil
-	})
-	if err != nil {
+	}); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	for _, key := range keys {
@@ -63,5 +77,13 @@ func (s *Local) Check(ctx context.Context, keys []string, apply bool, report fun
 			report(Finding{Kind: "missing", Key: key})
 		}
 	}
-	return nil
+	for _, key := range removals {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := remove(key); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }

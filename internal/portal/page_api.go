@@ -1,14 +1,11 @@
 package portal
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/oartemiy/synapse/internal/projects"
 )
@@ -43,8 +40,8 @@ func (p *handler) getPageAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) createPageAPI(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	draft, ok := readPageJSON(w, r)
@@ -61,8 +58,8 @@ func (p *handler) createPageAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) updatePageAPI(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	draft, ok := readPageJSON(w, r)
@@ -86,17 +83,7 @@ func readPageJSON(w http.ResponseWriter, r *http.Request) (projects.PageDraft, b
 		Title   *string `json:"title"`
 		Content *string `json:"content"`
 	}
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		pageBodyError(w, err)
-		return projects.PageDraft{}, false
-	}
-	if !utf8.Valid(body) {
-		http.Error(w, "Invalid request", http.StatusBadRequest)
-		return projects.PageDraft{}, false
-	}
-	if err := decodeJSON(bytes.NewReader(body), &input); err != nil {
-		pageBodyError(w, err)
+	if !readJSON(w, r, &input) {
 		return projects.PageDraft{}, false
 	}
 	if input.Title == nil || input.Content == nil {
@@ -134,13 +121,4 @@ func pageAPIError(w http.ResponseWriter, err error) {
 	default:
 		projectError(w, err)
 	}
-}
-
-func pageBodyError(w http.ResponseWriter, err error) {
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		http.Error(w, "Request too large", http.StatusRequestEntityTooLarge)
-		return
-	}
-	http.Error(w, "Invalid request", http.StatusBadRequest)
 }

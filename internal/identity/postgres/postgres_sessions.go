@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/database"
@@ -15,23 +14,15 @@ import (
 )
 
 type postgresSessions struct {
-	pool    *pgxpool.Pool
 	queries *db.Queries
 }
 
 var _ identity.SessionRepository = (*postgresSessions)(nil)
 
 func (r *postgresSessions) Rotate(ctx context.Context, previousDigest, newDigest, userID string, expiresAt time.Time) error {
-	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		queries := r.queries.WithTx(tx)
-		if previousDigest != "" {
-			if err := queries.DeleteSession(ctx, previousDigest); err != nil {
-				return err
-			}
-		}
-		return queries.StartSession(ctx, db.StartSessionParams{
-			ID: newDigest, UserID: database.ParseID(userID), ExpiresAt: database.Timestamp(expiresAt),
-		})
+	return r.queries.RotateSession(ctx, db.RotateSessionParams{
+		PreviousID: previousDigest, NewID: newDigest,
+		UserID: database.ParseID(userID), ExpiresAt: database.Timestamp(expiresAt),
 	})
 }
 

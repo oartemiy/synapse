@@ -108,10 +108,15 @@ func checkStorage(ctx context.Context, pool *pgxpool.Pool, stores map[string]sto
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var reportErr error
 	err = store.Check(ctx, keys, *apply, func(finding storage.Finding) {
 		if reportErr == nil {
 			_, reportErr = fmt.Fprintf(os.Stdout, "%s %s\n", finding.Kind, finding.Key)
+			if reportErr != nil {
+				cancel()
+			}
 		}
 	})
 	return errors.Join(err, reportErr)

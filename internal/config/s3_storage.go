@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -58,7 +59,12 @@ func LoadS3Storages() (map[string]S3Storage, error) {
 		if cfg.AccessKey == "" || cfg.SecretKey == "" {
 			return nil, fmt.Errorf("S3 backend %q requires credentials from its configured environment variables", key)
 		}
-		bucketKey := strings.ToLower(endpoint.Hostname()) + ":" + endpoint.Port() + "/" + cfg.Bucket
+		host := strings.TrimSuffix(strings.ToLower(endpoint.Hostname()), ".")
+		port := endpoint.Port()
+		if (endpoint.Scheme == "https" && port == "443") || (endpoint.Scheme == "http" && port == "80") {
+			port = ""
+		}
+		bucketKey := net.JoinHostPort(host, port) + "/" + cfg.Bucket
 		if buckets[bucketKey] {
 			return nil, fmt.Errorf("S3 backend %q reuses a configured bucket", key)
 		}

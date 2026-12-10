@@ -69,40 +69,18 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 // Check lists only this application's namespace. Stop writers before removing
 // unreferenced objects. Complete the listing before applying any deletions.
 func (s *S3) Check(ctx context.Context, keys []string, apply bool, report func(Finding)) error {
-	expected := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		expected[key] = true
+	scan := func(observe func(Finding)) error {
+		options := minio.ListObjectsOptions{Prefix: s3Prefix, Recursive: true}
+		for object := range s.client.ListObjectsIter(ctx, s.bucket, options) {
+			if object.Err != nil {
+				return object.Err
+			}
+			key, scoped := strings.CutPrefix(object.Key, s3Prefix)
+			if scoped && objectKey.MatchString(key) {
+				observe(Finding{Kind: "unreferenced", Key: key})
+			}
+		}
+		return nil
 	}
-	var unreferenced []string
-	for object := range s.client.ListObjectsIter(ctx, s.bucket, minio.ListObjectsOptions{Prefix: s3Prefix, Recursive: true}) {
-		if object.Err != nil {
-			return object.Err
-		}
-		key := strings.TrimPrefix(object.Key, s3Prefix)
-		if !objectKey.MatchString(key) {
-			continue
-		}
-		if expected[key] {
-			delete(expected, key)
-			continue
-		}
-		report(Finding{Kind: "unreferenced", Key: key})
-		if apply {
-			unreferenced = append(unreferenced, key)
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	for _, key := range keys {
-		if expected[key] {
-			report(Finding{Kind: "missing", Key: key})
-		}
-	}
-	for _, key := range unreferenced {
-		if err := s.Delete(ctx, key); err != nil {
-			return err
-		}
-	}
-	return nil
+	return reconcile(ctx, keys, apply, report, scan, func(key string) error { return s.Delete(ctx, key) })
 }

@@ -53,8 +53,8 @@ func (p *handler) projectPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) createProject(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	var input struct {
@@ -73,8 +73,8 @@ func (p *handler) createProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) updateProjectMember(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	var input struct {
@@ -103,8 +103,8 @@ func (p *handler) updateProjectMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) revokeProjectMembership(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	err := p.projects.RevokeMembership(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"))

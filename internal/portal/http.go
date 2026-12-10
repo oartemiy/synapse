@@ -1,27 +1,43 @@
 package portal
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"unicode/utf8"
 )
 
 func parseForm(w http.ResponseWriter, r *http.Request) bool {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "Invalid form", http.StatusBadRequest)
+		requestBodyError(w, err, "Invalid form")
 		return false
 	}
 	return true
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, input any) bool {
-	if err := decodeJSON(r.Body, input); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		requestBodyError(w, err, "Invalid request")
+		return false
+	}
+	if !utf8.Valid(body) || decodeJSON(bytes.NewReader(body), input) != nil {
 		http.Error(w, "Invalid request", http.StatusBadRequest)
 		return false
 	}
 	return true
+}
+
+func requestBodyError(w http.ResponseWriter, err error, message string) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		http.Error(w, "Request too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	http.Error(w, message, http.StatusBadRequest)
 }
 
 func decodeJSON(body io.Reader, input any) error {

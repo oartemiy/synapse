@@ -120,8 +120,7 @@ func (p *handler) updatePageForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) readPageForm(w http.ResponseWriter, r *http.Request) (pageFormView, bool) {
-	if err := r.ParseForm(); err != nil {
-		pageBodyError(w, err)
+	if !parseForm(w, r) {
 		return pageFormView{}, false
 	}
 	csrf := r.PostForm.Get("csrf")

@@ -59,11 +59,14 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 }
 
 func (s *Service) ListInvitations(ctx context.Context, actor acl.Principal) ([]Invitation, error) {
+	if !acl.CanManageOwnProjectInvitations(actor) {
+		return nil, ErrForbidden
+	}
 	return s.repository.ListInvitations(ctx, actor.ID)
 }
 
 func (s *Service) AcceptInvitation(ctx context.Context, actor acl.Principal, id string) (string, error) {
-	if strings.ContainsRune(id, 0) {
+	if !acl.CanManageOwnProjectInvitations(actor) || strings.ContainsRune(id, 0) {
 		return "", ErrNotFound
 	}
 

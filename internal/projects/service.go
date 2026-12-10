@@ -128,3 +128,21 @@ func (s *Service) RevokeMembership(ctx context.Context, actor acl.Principal, pro
 	}
 	return err
 }
+
+// withLockedProjectAccess reads membership after taking the lock used by membership changes.
+func (s *Service) withLockedProjectAccess(ctx context.Context, actor acl.Principal, projectID string, read, write acl.ProjectAction, run func(ProjectTransaction, bool) error) error {
+	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {
+		role, err := tx.MemberRole(ctx, actor.ID)
+		if err != nil {
+			return err
+		}
+		if !acl.CanAccessProject(actor, project.OwnerID, role, read) {
+			return ErrNotFound
+		}
+		return run(tx, acl.CanAccessProject(actor, project.OwnerID, role, write))
+	})
+	if errors.Is(err, ErrProjectNotFound) {
+		return ErrNotFound
+	}
+	return err
+}

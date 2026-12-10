@@ -39,16 +39,11 @@ func (r *postgresRepository) readArtifactProject(
 	var relationship projects.ProjectRelationship
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		queries := r.queries.WithTx(tx)
-		project, err := queries.GetProjectRelationship(ctx, db.GetProjectRelationshipParams{
-			ProjectID: database.ParseID(projectID), UserID: database.ParseID(userID),
-		})
+		project, err := getProjectRelationship(ctx, queries, projectID, userID)
 		if err != nil {
-			return lookupError(err)
+			return err
 		}
-		relationship = projects.ProjectRelationship{Project: fromRow(project.Project), Role: acl.ProjectRole(project.Role)}
-		if relationship.OwnerID != userID && relationship.Role == "" {
-			return projects.ErrNotFound
-		}
+		relationship = project
 		if pageID != "" {
 			_, err := queries.GetPageRevision(ctx, db.GetPageRevisionParams{
 				PageID: database.ParseID(pageID), ProjectID: database.ParseID(projectID),
@@ -115,12 +110,17 @@ func (r *postgresRepository) ListArtifactRecords(
 	return rel, items, err
 }
 
-func (r *postgresRepository) ArtifactRelationship(ctx context.Context, projectID, artifactID, userID string) (projects.ArtifactRecord, projects.ProjectRelationship, string, error) {
+func (r *postgresRepository) ArtifactRelationship(ctx context.Context, projectID, artifactID, userID string) (projects.ArtifactRelationship, error) {
 	row, err := r.queries.GetArtifactRelationship(ctx, db.GetArtifactRelationshipParams{
 		ProjectID: database.ParseID(projectID), ArtifactID: database.ParseID(artifactID), UserID: database.ParseID(userID),
 	})
-	rel := projects.ProjectRelationship{Project: projects.Project{OwnerID: database.FormatID(row.OwnerID)}, Role: acl.ProjectRole(row.Role)}
-	return fromArtifact(&row.Artifact), rel, row.BackendKey, lookupError(err)
+	if err != nil {
+		return projects.ArtifactRelationship{}, lookupError(err)
+	}
+	return projects.ArtifactRelationship{
+		ArtifactRecord: fromArtifact(&row.Artifact),
+		OwnerID:        database.FormatID(row.OwnerID), Role: acl.ProjectRole(row.Role), BackendKey: row.BackendKey,
+	}, nil
 }
 
 func findUpload(ctx context.Context, q *db.Queries, projectID pgtype.UUID, userID, key string) (projects.ArtifactRecord, error) {
