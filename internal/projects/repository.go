@@ -12,6 +12,11 @@ type ProjectRelationship struct {
 	Role acl.ProjectRole
 }
 
+type ProjectPagesRelationship struct {
+	ProjectRelationship
+	Pages []PageSummary
+}
+
 type PageRelationship struct {
 	Page
 	OwnerID string
@@ -31,17 +36,23 @@ type Repository interface {
 	Create(ctx context.Context, name, ownerID string) (Project, error)
 	ListRelationships(ctx context.Context, userID string) ([]ProjectRelationship, error)
 	GetRelationship(ctx context.Context, projectID, userID string) (ProjectRelationship, error)
-	GetPageRelationship(ctx context.Context, pageID, userID string) (PageRelationship, error)
+	ListProjectPages(ctx context.Context, projectID, userID string) (ProjectPagesRelationship, error)
+	// GetPageRelationship scopes the lookup to expectedProjectID when it is supplied.
+	GetPageRelationship(ctx context.Context, pageID, expectedProjectID, userID string) (PageRelationship, error)
 	ListInvitations(ctx context.Context, userID string) ([]Invitation, error)
 	// GrantMembershipFromInvitation consumes a pending invitation for inviteeID
 	// and grants its role in the same transaction.
 	GrantMembershipFromInvitation(ctx context.Context, invitationID, inviteeID string) (string, error)
 	// WithLockedProject calls run only after locking projectID.
-	WithLockedProject(ctx context.Context, projectID string, run func(LockedProject, MembershipTransaction) error) error
+	WithLockedProject(ctx context.Context, projectID string, run func(LockedProject, ProjectTransaction) error) error
 }
 
-// MembershipTransaction operates on the project locked by WithLockedProject.
-type MembershipTransaction interface {
+// ProjectTransaction operates on the project locked by WithLockedProject.
+type ProjectTransaction interface {
+	MemberRole(ctx context.Context, userID string) (acl.ProjectRole, error)
+	CreatePage(ctx context.Context, draft PageDraft) (Page, error)
+	PageRevision(ctx context.Context, pageID string) (int64, error)
+	UpdatePage(ctx context.Context, pageID string, draft PageDraft, revision int64) error
 	FindInviteeID(ctx context.Context, username string) (string, error)
 	CreateInvitation(ctx context.Context, inviteeID string, role acl.ProjectRole) (string, error)
 	UpdateMemberRole(ctx context.Context, userID string, role acl.ProjectRole) error

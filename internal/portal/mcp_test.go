@@ -20,7 +20,6 @@ import (
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
-	"github.com/oartemiy/synapse/internal/database"
 	"github.com/oartemiy/synapse/internal/identity"
 	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
@@ -310,22 +309,21 @@ func TestMCPProjects(t *testing.T) {
 			t.Fatal("returned projects do not match memberships")
 		}
 	}
+	pageCollection := func(projectID string) string {
+		return "/api/projects/" + projectID + "/pages"
+	}
+	pagePath := func(projectID, pageID string) string {
+		return pageCollection(projectID) + "/" + pageID
+	}
 	createPage := func(project projects.Project, text string) projects.Page {
 		t.Helper()
-		page := projects.Page{ProjectID: project.ID, Title: "Notes", Content: text}
-		if err := pool.QueryRow(t.Context(), `
-			INSERT INTO pages (project_id, title, content) VALUES ($1, $2, $3)
-			RETURNING replace(id::text, '-', '')
-		`, database.ParseID(project.ID), page.Title, page.Content).Scan(&page.ID); err != nil {
-			t.Fatal(err)
-		}
-		return page
+		response := owner.request(http.MethodPost, pageCollection(project.ID), "application/json",
+			fmt.Sprintf(`{"title":"Notes","content":%q}`, text), pageWriteHeaders(owner, ""))
+		status(t, response, http.StatusCreated)
+		return decode[projects.Page](t, response)
 	}
 	sharedPage := createPage(shared, "Accessible research notes")
 	privatePage := createPage(private, "Private research notes")
-	pagePath := func(projectID, pageID string) string {
-		return "/api/projects/" + projectID + "/pages/" + pageID
-	}
 	callPage := func(token, pageID string) *httptest.ResponseRecorder {
 		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_page","arguments":{"page_id":%q},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`, pageID)
 		return mcpPost(client, token, current, "get_page", body)
@@ -379,6 +377,18 @@ func TestMCPProjects(t *testing.T) {
 			rest != sharedPage || *mcp.Result.Structured != rest {
 			t.Fatal("REST and MCP returned different pages")
 		}
+	}
+	ownerPage := restPage(owner, shared.ID, sharedPage.ID, http.StatusOK)
+	status(t, owner.request(http.MethodPut, pagePath(shared.ID, sharedPage.ID), "application/json",
+		`{"title":"Updated notes","content":"Text saved through REST"}`,
+		pageWriteHeaders(owner, ownerPage.Header().Get("ETag"))), http.StatusNoContent)
+	sharedPage = decode[projects.Page](t, restPage(reader, shared.ID, sharedPage.ID, http.StatusOK))
+	updatedMCP := callPage(pagesOnly, sharedPage.ID)
+	status(t, updatedMCP, http.StatusOK)
+	updated := decode[pageResponse](t, updatedMCP)
+	if updated.Result.Structured == nil || *updated.Result.Structured != sharedPage ||
+		sharedPage.Title != "Updated notes" || sharedPage.Content != "Text saved through REST" {
+		t.Fatal("MCP did not read the saved revision")
 	}
 	restPage(reader, private.ID, privatePage.ID, http.StatusNotFound)
 	restPage(reader, shared.ID, privatePage.ID, http.StatusNotFound)

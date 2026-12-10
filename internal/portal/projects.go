@@ -34,6 +34,24 @@ func (p *handler) getProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+func (p *handler) projectPage(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.require(w, r)
+	if !ok {
+		return
+	}
+	actor := session.Principal()
+	listing, err := p.projects.ListPages(r.Context(), actor, r.PathValue("project"))
+	if err != nil {
+		projectError(w, err)
+		return
+	}
+	page(w, http.StatusOK, "project", projectView{
+		CSRF: p.browser(w, r), Project: listing.Project, Pages: listing.Pages,
+		CanEdit: listing.CanEdit, Invited: r.URL.Query().Get("invited") == "1",
+		CanInvite: acl.CanAccessProject(actor, listing.OwnerID, "", acl.ManageProjectMembers),
+	})
+}
+
 func (p *handler) createProject(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {

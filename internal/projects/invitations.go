@@ -28,7 +28,7 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 	}
 
 	var invitation Invitation
-	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx MembershipTransaction) error {
+	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {
 		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.ManageProjectMembers) {
 			return ErrNotFound
 		}

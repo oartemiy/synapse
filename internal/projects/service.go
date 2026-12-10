@@ -90,7 +90,7 @@ func (s *Service) ConfirmLegacyMemberRead(ctx context.Context, actor acl.Princip
 }
 
 func (s *Service) UpdateMemberRole(ctx context.Context, actor acl.Principal, projectID, userID string, role acl.ProjectRole) error {
-	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx MembershipTransaction) error {
+	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {
 		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.ManageProjectMembers) {
 			return ErrForbidden
 		}
@@ -109,7 +109,7 @@ func (s *Service) RevokeMembership(ctx context.Context, actor acl.Principal, pro
 	if strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
 		return ErrInvalid
 	}
-	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx MembershipTransaction) error {
+	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {
 		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.RevokeProjectMember) {
 			return ErrForbidden
 		}

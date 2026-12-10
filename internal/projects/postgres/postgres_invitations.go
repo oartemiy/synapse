@@ -26,12 +26,12 @@ func (r *postgresRepository) ListInvitations(ctx context.Context, userID string)
 	return invitations, nil
 }
 
-func (tx *projectMemberships) FindInviteeID(ctx context.Context, username string) (string, error) {
+func (tx *projectTransaction) FindInviteeID(ctx context.Context, username string) (string, error) {
 	id, err := tx.queries.ProjectInviteeID(ctx, username)
 	return database.FormatID(id), lookupError(err)
 }
 
-func (tx *projectMemberships) CreateInvitation(ctx context.Context, inviteeID string, role acl.ProjectRole) (string, error) {
+func (tx *projectTransaction) CreateInvitation(ctx context.Context, inviteeID string, role acl.ProjectRole) (string, error) {
 	invitationID, err := tx.queries.CreateProjectInvitation(ctx, db.CreateProjectInvitationParams{
 		ProjectID: tx.projectID, InviteeID: database.ParseID(inviteeID), Role: string(role),
 	})
@@ -44,7 +44,7 @@ func (tx *projectMemberships) CreateInvitation(ctx context.Context, inviteeID st
 func (r *postgresRepository) GrantMembershipFromInvitation(ctx context.Context, invitationID, userID string) (string, error) {
 	id, inviteeID := database.ParseID(invitationID), database.ParseID(userID)
 	var projectID string
-	err := r.withMembershipTransaction(ctx, func(queries *db.Queries) error {
+	err := r.withProjectTransaction(ctx, func(queries *db.Queries) error {
 		if _, err := queries.LockProjectForInvitation(ctx, db.LockProjectForInvitationParams{
 			ID: id, InviteeID: inviteeID,
 		}); err != nil {

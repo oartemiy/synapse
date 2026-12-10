@@ -11,9 +11,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createPage = `-- name: CreatePage :one
+INSERT INTO pages (project_id, title, content)
+VALUES ($1, $2, $3)
+RETURNING id, project_id, title, content, revision
+`
+
+type CreatePageParams struct {
+	ProjectID pgtype.UUID
+	Title     string
+	Content   string
+}
+
+func (q *Queries) CreatePage(ctx context.Context, arg CreatePageParams) (Page, error) {
+	row := q.db.QueryRow(ctx, createPage, arg.ProjectID, arg.Title, arg.Content)
+	var i Page
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Title,
+		&i.Content,
+		&i.Revision,
+	)
+	return i, err
+}
+
 const getPageRelationship = `-- name: GetPageRelationship :one
 SELECT
-    pg.id, pg.project_id, pg.title, pg.content,
+    pg.id, pg.project_id, pg.title, pg.content, pg.revision,
     p.owner_id,
     COALESCE(m.role, '')::text AS role
 FROM
@@ -23,11 +48,14 @@ FROM
         AND m.user_id = $1
 WHERE
     pg.id = $2
+    AND ($3::uuid IS NULL OR pg.project_id = $3)
+    AND (p.owner_id = $1 OR m.user_id IS NOT NULL)
 `
 
 type GetPageRelationshipParams struct {
-	UserID pgtype.UUID
-	PageID pgtype.UUID
+	UserID    pgtype.UUID
+	PageID    pgtype.UUID
+	ProjectID pgtype.UUID
 }
 
 type GetPageRelationshipRow struct {
@@ -37,15 +65,121 @@ type GetPageRelationshipRow struct {
 }
 
 func (q *Queries) GetPageRelationship(ctx context.Context, arg GetPageRelationshipParams) (GetPageRelationshipRow, error) {
-	row := q.db.QueryRow(ctx, getPageRelationship, arg.UserID, arg.PageID)
+	row := q.db.QueryRow(ctx, getPageRelationship, arg.UserID, arg.PageID, arg.ProjectID)
 	var i GetPageRelationshipRow
 	err := row.Scan(
 		&i.Page.ID,
 		&i.Page.ProjectID,
 		&i.Page.Title,
 		&i.Page.Content,
+		&i.Page.Revision,
 		&i.OwnerID,
 		&i.Role,
 	)
 	return i, err
+}
+
+const getPageRevision = `-- name: GetPageRevision :one
+SELECT revision
+FROM pages
+WHERE project_id = $1 AND id = $2
+`
+
+type GetPageRevisionParams struct {
+	ProjectID pgtype.UUID
+	PageID    pgtype.UUID
+}
+
+func (q *Queries) GetPageRevision(ctx context.Context, arg GetPageRevisionParams) (int64, error) {
+	row := q.db.QueryRow(ctx, getPageRevision, arg.ProjectID, arg.PageID)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
+const listProjectPages = `-- name: ListProjectPages :many
+SELECT
+    p.id, p.name, p.owner_id, p.created_at,
+    COALESCE(m.role, '')::text AS role,
+    pg.id AS page_id,
+    COALESCE(pg.title, '')::text AS page_title
+FROM
+    projects p
+    LEFT JOIN project_memberships m ON m.project_id = p.id
+        AND m.user_id = $1
+    LEFT JOIN pages pg ON pg.project_id = p.id
+WHERE
+    p.id = $2
+    AND (p.owner_id = $1 OR m.user_id IS NOT NULL)
+ORDER BY
+    pg.title, pg.id
+`
+
+type ListProjectPagesParams struct {
+	UserID    pgtype.UUID
+	ProjectID pgtype.UUID
+}
+
+type ListProjectPagesRow struct {
+	Project   Project
+	Role      string
+	PageID    pgtype.UUID
+	PageTitle string
+}
+
+func (q *Queries) ListProjectPages(ctx context.Context, arg ListProjectPagesParams) ([]ListProjectPagesRow, error) {
+	rows, err := q.db.Query(ctx, listProjectPages, arg.UserID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectPagesRow
+	for rows.Next() {
+		var i ListProjectPagesRow
+		if err := rows.Scan(
+			&i.Project.ID,
+			&i.Project.Name,
+			&i.Project.OwnerID,
+			&i.Project.CreatedAt,
+			&i.Role,
+			&i.PageID,
+			&i.PageTitle,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updatePage = `-- name: UpdatePage :execrows
+UPDATE pages
+SET title = $1, content = $2, revision = revision + 1
+WHERE project_id = $3 AND id = $4
+    AND revision = $5
+`
+
+type UpdatePageParams struct {
+	Title     string
+	Content   string
+	ProjectID pgtype.UUID
+	PageID    pgtype.UUID
+	Revision  int64
+}
+
+func (q *Queries) UpdatePage(ctx context.Context, arg UpdatePageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updatePage,
+		arg.Title,
+		arg.Content,
+		arg.ProjectID,
+		arg.PageID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

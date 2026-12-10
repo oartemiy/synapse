@@ -64,3 +64,8 @@ FOR NO KEY UPDATE OF p;
 DELETE FROM project_memberships
 WHERE project_memberships.project_id = $1
     AND project_memberships.user_id = sqlc.arg(user_id);
+
+-- name: GetProjectMemberRole :one
+SELECT role
+FROM project_memberships
+WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id);

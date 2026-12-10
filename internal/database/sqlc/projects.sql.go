@@ -51,6 +51,24 @@ func (q *Queries) DeleteProjectMembership(ctx context.Context, arg DeleteProject
 	return err
 }
 
+const getProjectMemberRole = `-- name: GetProjectMemberRole :one
+SELECT role
+FROM project_memberships
+WHERE project_id = $1 AND user_id = $2
+`
+
+type GetProjectMemberRoleParams struct {
+	ProjectID pgtype.UUID
+	UserID    pgtype.UUID
+}
+
+func (q *Queries) GetProjectMemberRole(ctx context.Context, arg GetProjectMemberRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, getProjectMemberRole, arg.ProjectID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
 const getProjectRelationship = `-- name: GetProjectRelationship :one
 SELECT
     p.id, p.name, p.owner_id, p.created_at,

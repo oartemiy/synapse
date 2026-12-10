@@ -13,7 +13,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-func TestUserIdentitySchema(t *testing.T) {
+func TestSchemaMigrations(t *testing.T) {
 	dsn := os.Getenv("SYNAPSE_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set SYNAPSE_TEST_DATABASE_URL to run PostgreSQL integration tests")
@@ -61,7 +61,7 @@ func TestUserIdentitySchema(t *testing.T) {
 		}
 	}
 
-	applied, err := provider.Up(ctx)
+	applied, err := provider.UpTo(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +69,34 @@ func TestUserIdentitySchema(t *testing.T) {
 		t.Fatalf("expected only the initial schema migration, applied %v", applied)
 	}
 	assertGeneratedIdentity()
+
+	var pageID string
+	if err := conn.QueryRowContext(ctx, `WITH project AS (
+		INSERT INTO projects (name, owner_id)
+		SELECT 'Research', id FROM users WHERE username = 'new_member'
+		RETURNING id
+	)
+	INSERT INTO pages (project_id, title, content)
+	SELECT id, 'Existing notes', 'Text before migration' FROM project
+	RETURNING id::text`).Scan(&pageID); err != nil {
+		t.Fatal(err)
+	}
+	applied, err = provider.Up(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 1 || applied[0].Source.Version != 2 {
+		t.Fatalf("expected the page revision migration, applied %v", applied)
+	}
+	var revision int64
+	var title, content string
+	if err := conn.QueryRowContext(ctx, "SELECT revision, title, content FROM pages WHERE id = $1", pageID).
+		Scan(&revision, &title, &content); err != nil {
+		t.Fatal(err)
+	}
+	if revision != 1 || title != "Existing notes" || content != "Text before migration" {
+		t.Fatalf("migration changed the existing page: revision=%d title=%q content=%q", revision, title, content)
+	}
 
 	if _, err := provider.DownTo(ctx, 0); err != nil {
 		t.Fatal(err)

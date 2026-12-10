@@ -6,9 +6,10 @@ import (
 	"strings"
 
 	"github.com/oartemiy/synapse/internal/config"
+	"github.com/oartemiy/synapse/internal/portal"
 )
 
-func applyHTTPPolicy(cfg config.Config, next http.Handler) http.Handler {
+func applyHTTPPolicy(cfg config.Config, mux *http.ServeMux) http.Handler {
 	_, host, _ := strings.Cut(cfg.Issuer, "://")
 	csp := "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 	// Browsers also apply form-action to redirects after a form submission.
@@ -33,11 +34,18 @@ func applyHTTPPolicy(cfg config.Config, next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", csp)
-		r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 		if !strings.EqualFold(r.Host, host) {
 			http.Error(w, "Unrecognized host", http.StatusMisdirectedRequest)
 			return
 		}
-		next.ServeHTTP(w, r)
+		limit := int64(16 * 1024)
+		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+			_, pattern := mux.Handler(r)
+			if portal.IsPageWriteRoute(pattern) {
+				limit = 512 * 1024
+			}
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		mux.ServeHTTP(w, r)
 	})
 }

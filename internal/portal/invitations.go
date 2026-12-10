@@ -71,23 +71,6 @@ func (p *handler) projectsPage(w http.ResponseWriter, r *http.Request) {
 	page(w, http.StatusOK, "projects", projectsView{CSRF: p.browser(w, r), Projects: items, Invitations: invitations})
 }
 
-func (p *handler) projectPage(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok {
-		return
-	}
-	actor := session.Principal()
-	project, err := p.projects.Get(r.Context(), actor, r.PathValue("project"))
-	if err != nil {
-		projectError(w, err)
-		return
-	}
-	page(w, http.StatusOK, "project", projectView{
-		CSRF: p.browser(w, r), Project: project, Invited: r.URL.Query().Get("invited") == "1",
-		CanInvite: acl.CanAccessProject(actor, project.OwnerID, "", acl.ManageProjectMembers),
-	})
-}
-
 func (p *handler) createProjectForm(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {

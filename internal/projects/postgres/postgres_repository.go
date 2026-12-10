@@ -23,20 +23,20 @@ type postgresRepository struct {
 	queries *db.Queries
 }
 
-type projectMemberships struct {
+type projectTransaction struct {
 	queries   *db.Queries
 	projectID pgtype.UUID
 }
 
 var (
-	_ projects.Repository            = (*postgresRepository)(nil)
-	_ projects.MembershipTransaction = (*projectMemberships)(nil)
+	_ projects.Repository         = (*postgresRepository)(nil)
+	_ projects.ProjectTransaction = (*projectTransaction)(nil)
 )
 
 func (r *postgresRepository) WithLockedProject(
-	ctx context.Context, projectID string, run func(projects.LockedProject, projects.MembershipTransaction) error,
+	ctx context.Context, projectID string, run func(projects.LockedProject, projects.ProjectTransaction) error,
 ) error {
-	return r.withMembershipTransaction(ctx, func(queries *db.Queries) error {
+	return r.withProjectTransaction(ctx, func(queries *db.Queries) error {
 		row, err := queries.LockProject(ctx, database.ParseID(projectID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return projects.ErrProjectNotFound
@@ -46,11 +46,11 @@ func (r *postgresRepository) WithLockedProject(
 		}
 
 		project := projects.LockedProject{ID: database.FormatID(row.ID), Name: row.Name, OwnerID: database.FormatID(row.OwnerID)}
-		return run(project, &projectMemberships{queries: queries, projectID: row.ID})
+		return run(project, &projectTransaction{queries: queries, projectID: row.ID})
 	})
 }
 
-func (r *postgresRepository) withMembershipTransaction(ctx context.Context, run func(*db.Queries) error) error {
+func (r *postgresRepository) withProjectTransaction(ctx context.Context, run func(*db.Queries) error) error {
 	// The statement after acquiring the project lock must see changes committed by the prior holder.
 	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		return run(r.queries.WithTx(tx))
@@ -90,7 +90,7 @@ func (r *postgresRepository) GetRelationship(ctx context.Context, projectID, use
 	}, nil
 }
 
-func (tx *projectMemberships) UpdateMemberRole(ctx context.Context, userID string, role acl.ProjectRole) error {
+func (tx *projectTransaction) UpdateMemberRole(ctx context.Context, userID string, role acl.ProjectRole) error {
 	count, err := tx.queries.UpdateProjectMemberRole(ctx, db.UpdateProjectMemberRoleParams{
 		ProjectID: tx.projectID, UserID: database.ParseID(userID), Role: string(role),
 	})
@@ -100,7 +100,7 @@ func (tx *projectMemberships) UpdateMemberRole(ctx context.Context, userID strin
 	return err
 }
 
-func (tx *projectMemberships) RevokeAccess(ctx context.Context, userID string) error {
+func (tx *projectTransaction) RevokeAccess(ctx context.Context, userID string) error {
 	id := database.ParseID(userID)
 	if err := tx.queries.DeleteProjectInvitation(ctx, db.DeleteProjectInvitationParams{
 		ProjectID: tx.projectID, InviteeID: id,

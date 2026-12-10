@@ -39,6 +39,7 @@ type Page struct {
 	ProjectID pgtype.UUID
 	Title     string
 	Content   string
+	Revision  int64
 }
 
 type Project struct {
