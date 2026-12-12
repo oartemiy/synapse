@@ -8,9 +8,9 @@ require (
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/pressly/goose/v3 v3.26.0
+	github.com/yuin/goldmark v1.8.7
 	github.com/zitadel/oidc/v3 v3.51.16
 	golang.org/x/crypto v0.57.0
-	golang.org/x/term v0.48.0
 )
 
 require (

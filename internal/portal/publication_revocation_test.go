@@ -15,10 +15,10 @@ import (
 func TestRevokeProjectPublication(t *testing.T) {
 	f := newArtifactFixture(t)
 	ctx := t.Context()
-	owner, ownerBrowser := f.account(t, "revoke_publication_owner", acl.Member)
-	editor, editorBrowser := f.account(t, "revoke_publication_editor", acl.Member)
-	viewer, viewerBrowser := f.account(t, "revoke_publication_viewer", acl.Member)
-	_, admin := f.account(t, "revoke_publication_admin", acl.Admin)
+	owner, ownerBrowser := f.account(t, "revoke_publication_owner")
+	editor, editorBrowser := f.account(t, "revoke_publication_editor")
+	viewer, viewerBrowser := f.account(t, "revoke_publication_viewer")
+	_, outsider := f.account(t, "revoke_publication_outsider")
 	anonymous := newBrowser(f.handler)
 	project, source := f.project(t, owner, "Research to publish", map[identity.User]acl.ProjectRole{editor: acl.Editor, viewer: acl.Viewer})
 	other, _ := f.project(t, owner, "Another research project", nil)
@@ -69,7 +69,7 @@ func TestRevokeProjectPublication(t *testing.T) {
 
 	get(anonymous, list, http.StatusUnauthorized)
 	get(editorBrowser, list, http.StatusForbidden)
-	get(admin, list, http.StatusNotFound)
+	get(outsider, list, http.StatusNotFound)
 	get(anonymous, publicPath, http.StatusOK)
 	if body := get(ownerBrowser, list, http.StatusOK).Body.String(); !strings.Contains(body, publicPath) {
 		t.Fatalf("active snapshot is missing from owner history: %s", body)
@@ -77,7 +77,7 @@ func TestRevokeProjectPublication(t *testing.T) {
 	revoke(anonymous, revokePath, http.StatusUnauthorized)
 	revoke(editorBrowser, revokePath, http.StatusForbidden)
 	revoke(viewerBrowser, revokePath, http.StatusForbidden)
-	revoke(admin, revokePath, http.StatusNotFound)
+	revoke(outsider, revokePath, http.StatusNotFound)
 	revoke(ownerBrowser, "/api/projects/"+other.ID+"/publications/"+publication.ID, http.StatusNotFound)
 	status(t, ownerBrowser.request(http.MethodDelete, revokePath, "", "", nil), http.StatusForbidden)
 	get(anonymous, filePath, http.StatusOK)

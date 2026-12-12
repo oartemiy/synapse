@@ -24,15 +24,12 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	pool := testPool(t)
 	cfg := config.Config{Issuer: issuer, SessionTTL: time.Hour}
 	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
-	if _, err := ids.Create(t.Context(), "admin", password, acl.Admin); err != nil {
-		t.Fatal(err)
-	}
 	protocol, err := provider.New(t.Context(), pool, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	handler := app.NewHandler(cfg, ids, projects.NewWithRepository(projectpostgres.NewRepository(pool)), protocol)
-	owner, recipient, other, admin := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
+	owner, recipient, other := newBrowser(handler), newBrowser(handler), newBrowser(handler)
 	csrf := func(b *browser) string { return b.cookies["__Host-synapse_browser"].Value }
 	form := func(b *browser, path string, values url.Values) *httptest.ResponseRecorder {
 		values.Set("csrf", csrf(b))
@@ -74,11 +71,12 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	owner.login(t, "owner")
 	recipient.login(t, "recipient")
 	other.login(t, "other")
-	admin.login(t, "admin")
-	for _, b := range []*browser{owner, recipient, other} {
-		profile := decode[identity.User](t, b.request(http.MethodGet, "/api/me", "", "", nil))
-		if profile.Role != acl.Member {
-			t.Fatalf("self-registration assigned role %q", profile.Role)
+	for name, b := range map[string]*browser{"owner": owner, "recipient": recipient, "other": other} {
+		response := b.request(http.MethodGet, "/api/me", "", "", nil)
+		status(t, response, http.StatusOK)
+		profile := decode[map[string]string](t, response)
+		if len(profile) != 2 || profile["id"] == "" || profile["username"] != name {
+			t.Fatalf("unexpected profile: %v", profile)
 		}
 	}
 
@@ -96,10 +94,9 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	get(recipient, projectAPI, http.StatusNotFound)
 	get(owner, "/api/projects/unknown", http.StatusNotFound)
 	api(other, http.MethodPost, createInvite, payload, http.StatusNotFound)
-	api(admin, http.MethodPost, createInvite, payload, http.StatusNotFound)
 	api(owner, http.MethodPost, createInvite, `{"username":"missing_user"}`, http.StatusNotFound)
 	status(t, owner.request(http.MethodPost, createInvite, "application/json", payload, nil), http.StatusForbidden)
-	invited := form(owner, projectPage+"/invitations", url.Values{"username": {"recipient"}})
+	invited := form(owner, projectPage+"/invitations", url.Values{"username": {"recipient"}, "role": {"editor"}})
 	if invited.Code != http.StatusSeeOther || invited.Header().Get("Location") != projectPage+"?invited=1" {
 		t.Fatalf("unexpected invitation response: %+v", invited)
 	}
@@ -107,7 +104,7 @@ func TestRegistrationAndInvitations(t *testing.T) {
 	pending := recipient.request(http.MethodGet, invitations, "", "", nil)
 	status(t, pending, http.StatusOK)
 	items := decode[[]projects.Invitation](t, pending)
-	if len(items) != 1 || items[0].ProjectName != "Private project" || items[0].ProjectID != strings.TrimPrefix(projectPage, "/projects/") || items[0].Role != acl.Viewer {
+	if len(items) != 1 || items[0].ProjectName != "Private project" || items[0].ProjectID != strings.TrimPrefix(projectPage, "/projects/") || items[0].Role != acl.Editor {
 		t.Fatalf("unexpected pending invitations: %+v", items)
 	}
 	var projectVersion, invitationVersion int
@@ -149,7 +146,9 @@ func TestRegistrationAndInvitations(t *testing.T) {
 
 	profile := decode[identity.User](t, recipient.request(http.MethodGet, "/api/me", "", "", nil))
 	membership := projectAPI + "/members/" + profile.ID
-	api(admin, http.MethodDelete, membership, "", http.StatusNoContent)
+	api(other, http.MethodDelete, membership, "", http.StatusForbidden)
+	api(recipient, http.MethodDelete, membership, "", http.StatusForbidden)
+	api(owner, http.MethodDelete, membership, "", http.StatusNoContent)
 	get(recipient, projectAPI, http.StatusNotFound)
 	api(recipient, http.MethodPost, "/api"+acceptPath, "", http.StatusNotFound)
 
@@ -161,7 +160,7 @@ func TestRegistrationAndInvitations(t *testing.T) {
 		return decode[projects.Invitation](t, response)
 	}
 	canceled := pendingAgain()
-	api(admin, http.MethodDelete, membership, "", http.StatusNoContent)
+	api(owner, http.MethodDelete, membership, "", http.StatusNoContent)
 	api(recipient, http.MethodPost, invitations+"/"+canceled.ID+"/accept", "", http.StatusNotFound)
 	get(recipient, projectAPI, http.StatusNotFound)
 
@@ -202,7 +201,7 @@ func TestRegistrationAndInvitations(t *testing.T) {
 		}()
 		go func() {
 			<-start
-			revoked <- admin.request(http.MethodDelete, membership, "", "", map[string]string{"X-CSRF-Token": csrf(admin)}).Code
+			revoked <- owner.request(http.MethodDelete, membership, "", "", map[string]string{"X-CSRF-Token": csrf(owner)}).Code
 		}()
 		close(start)
 		if acceptStatus, revokeStatus := <-accepted, <-revoked; revokeStatus != http.StatusNoContent ||

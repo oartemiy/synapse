@@ -43,7 +43,12 @@ type artifactFixture struct {
 
 func newArtifactFixture(t *testing.T) artifactFixture {
 	t.Helper()
-	f := artifactFixture{pool: testPool(t), root: t.TempDir()}
+	return artifactFixtureForPool(t, testPool(t), t.TempDir())
+}
+
+func artifactFixtureForPool(t *testing.T, pool *pgxpool.Pool, root string) artifactFixture {
+	t.Helper()
+	f := artifactFixture{pool: pool, root: root}
 	f.local = storage.NewLocal(f.root)
 	f.other = storage.NewLocal(t.TempDir())
 	f.repo = projectpostgres.NewRepository(f.pool)
@@ -62,9 +67,9 @@ func (f artifactFixture) withStore(repo projects.Repository, store projects.Blob
 	return projects.NewWithStorage(repo, map[string]projects.BlobStore{"local": store, "second": f.other})
 }
 
-func (f artifactFixture) account(t *testing.T, name string, role acl.Role) (identity.User, *browser) {
+func (f artifactFixture) account(t *testing.T, name string) (identity.User, *browser) {
 	t.Helper()
-	user, err := f.ids.Create(t.Context(), name, password, role)
+	user, err := f.ids.Register(t.Context(), name, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,10 +148,10 @@ type artifactResponse struct {
 
 func TestArtifactHTTP(t *testing.T) {
 	f := newArtifactFixture(t)
-	owner, ownerBrowser := f.account(t, "blob_owner", acl.Member)
-	editor, editorBrowser := f.account(t, "blob_editor", acl.Member)
-	viewer, viewerBrowser := f.account(t, "blob_viewer", acl.Member)
-	_, adminBrowser := f.account(t, "blob_admin", acl.Admin)
+	owner, ownerBrowser := f.account(t, "blob_owner")
+	editor, editorBrowser := f.account(t, "blob_editor")
+	viewer, viewerBrowser := f.account(t, "blob_viewer")
+	_, outsiderBrowser := f.account(t, "blob_outsider")
 	anon := newBrowser(f.handler)
 	project, page := f.project(t, owner, "Files", map[identity.User]acl.ProjectRole{editor: acl.Editor, viewer: acl.Viewer})
 	other, otherPage := f.project(t, owner, "Other", nil)
@@ -170,7 +175,7 @@ func TestArtifactHTTP(t *testing.T) {
 
 	get(anon, collection, 401)
 	get(anon, attachments, 401)
-	get(adminBrowser, collection, 404)
+	get(outsiderBrowser, collection, 404)
 	get(viewerBrowser, api+"/storages", 403)
 	if response := get(ownerBrowser, api+"/storages", 200); strings.TrimSpace(response.Body.String()) != "[]" {
 		t.Fatalf("empty connections: %s", response.Body)
@@ -187,7 +192,7 @@ func TestArtifactHTTP(t *testing.T) {
 	foreign := f.connect(t, other.ID, "local", "hot", true)
 	status(t, uploadRequest(t, editorBrowser, collection, key, filename, payload, foreign.ID, false), 404)
 	status(t, uploadRequest(t, viewerBrowser, collection, key, filename, payload, "", false), 403)
-	status(t, uploadRequest(t, adminBrowser, collection, key, filename, payload, "", false), 404)
+	status(t, uploadRequest(t, outsiderBrowser, collection, key, filename, payload, "", false), 404)
 	status(t, editorBrowser.request("POST", collection, "multipart/form-data; boundary=abc", "", nil), 403)
 	status(t, uploadRequest(t, editorBrowser, collection, key, "../hidden", payload, "", false), 400)
 	status(t, uploadRequest(t, editorBrowser, collection, key, filename, payload, "", true), 400)
@@ -227,7 +232,7 @@ func TestArtifactHTTP(t *testing.T) {
 		t.Fatalf("attachments: %+v", result)
 	}
 	get(anon, artifact.DownloadURL, 401)
-	get(adminBrowser, artifact.DownloadURL, 404)
+	get(outsiderBrowser, artifact.DownloadURL, 404)
 	get(ownerBrowser, "/api/projects/"+other.ID+"/artifacts/"+artifact.ID+"/download", 404)
 	response = get(viewerBrowser, artifact.DownloadURL, 200)
 	media, params, err := mime.ParseMediaType(response.Header().Get("Content-Disposition"))
@@ -248,9 +253,8 @@ func TestArtifactHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = admitted.Close() }()
-	if err := f.service.RevokeMembership(t.Context(), owner.Principal(), project.ID, viewer.ID); err != nil {
-		t.Fatal(err)
-	}
+	memberPath := "/api/projects/" + project.ID + "/members/" + viewer.ID
+	status(t, ownerBrowser.request(http.MethodDelete, memberPath, "", "", pageWriteHeaders(ownerBrowser, "")), http.StatusNoContent)
 	if content, err := io.ReadAll(admitted); err != nil || string(content) != payload {
 		t.Fatalf("admitted download: %q, %v", content, err)
 	}
@@ -324,7 +328,7 @@ func (zeroReader) Read(p []byte) (int, error) {
 
 func TestArtifactStreamingLimits(t *testing.T) {
 	f := newArtifactFixture(t)
-	owner, b := f.account(t, "stream_owner", acl.Member)
+	owner, b := f.account(t, "stream_owner")
 	project, _ := f.project(t, owner, "Large files", nil)
 	f.connect(t, project.ID, "local", "hot", true)
 	var wire bytes.Buffer
@@ -371,7 +375,7 @@ func TestArtifactStreamingLimits(t *testing.T) {
 
 func TestConcurrentArtifactRetry(t *testing.T) {
 	f := newArtifactFixture(t)
-	owner, _ := f.account(t, "retry_owner", acl.Member)
+	owner, _ := f.account(t, "retry_owner")
 	project, _ := f.project(t, owner, "Parallel retry", nil)
 	f.connect(t, project.ID, "local", "hot", true)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -417,8 +421,8 @@ func TestConcurrentArtifactRetry(t *testing.T) {
 
 func TestArtifactPublication(t *testing.T) {
 	f := newArtifactFixture(t)
-	owner, _ := f.account(t, "race_owner", acl.Member)
-	editor, _ := f.account(t, "race_editor", acl.Member)
+	owner, _ := f.account(t, "race_owner")
+	editor, _ := f.account(t, "race_editor")
 
 	for _, test := range []struct {
 		name   string

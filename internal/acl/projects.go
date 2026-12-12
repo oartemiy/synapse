@@ -21,7 +21,6 @@ const (
 	PublishProject       ProjectAction = "publish_project"
 	RevokePublication    ProjectAction = "revoke_publication"
 	ManageProjectMembers ProjectAction = "manage_project_members"
-	RevokeProjectMember  ProjectAction = "revoke_project_member"
 )
 
 var projectActions = map[ProjectRole]map[ProjectAction]bool{
@@ -30,7 +29,7 @@ var projectActions = map[ProjectRole]map[ProjectAction]bool{
 	owner: {
 		ReadProject: true, ReadPage: true, EditPage: true,
 		ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true,
-		PublishProject: true, RevokePublication: true, ManageProjectMembers: true, RevokeProjectMember: true,
+		PublishProject: true, RevokePublication: true, ManageProjectMembers: true,
 	},
 }
 
@@ -39,30 +38,19 @@ func ValidProjectRole(role ProjectRole) bool {
 }
 
 func CanCreateProject(actor Principal) bool {
-	return isPortalMember(actor)
+	return actor.ID != ""
 }
 
 func CanManageOwnProjectInvitations(actor Principal) bool {
-	return isPortalMember(actor)
+	return actor.ID != ""
 }
 
 func CanAccessProject(actor Principal, ownerID string, membership ProjectRole, action ProjectAction) bool {
-	if !isPortalMember(actor) {
+	if actor.ID == "" {
 		return false
-	}
-	if action == RevokeProjectMember && CanRevokeAnyProjectMember(actor) {
-		return true
 	}
 	if actor.ID == ownerID {
 		return projectActions[owner][action]
 	}
 	return ValidProjectRole(membership) && projectActions[membership][action]
-}
-
-func CanRevokeAnyProjectMember(actor Principal) bool {
-	return isAdmin(actor)
-}
-
-func CanConfirmLegacyProjectRead(actor Principal, userID string) bool {
-	return isAdmin(actor) && actor.ID != userID
 }

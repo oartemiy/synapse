@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,9 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/term"
 
-	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/database"
@@ -38,9 +35,9 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	switch {
-	case len(args) == 0, len(args) == 1 && args[0] == "migrate", len(args) == 2 && args[0] == "create-admin", len(args) > 0 && args[0] == "storage":
+	case len(args) == 0, len(args) == 1 && args[0] == "migrate", len(args) > 0 && args[0] == "storage":
 	default:
-		return errors.New("usage: synapse [migrate | create-admin USERNAME | storage COMMAND]")
+		return errors.New("usage: synapse [migrate | storage COMMAND]")
 	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -61,8 +58,6 @@ func run(ctx context.Context, args []string) error {
 		return runPortal(ctx, startup, pool)
 	case args[0] == "migrate":
 		return nil
-	case args[0] == "create-admin":
-		return createAdmin(ctx, identitypostgres.NewService(pool, 0), args[1])
 	default:
 		return storageCommand(ctx, pool, args[1:])
 	}
@@ -141,33 +136,4 @@ func purge(ctx context.Context, ids *identity.Service, oidc *provider.Provider) 
 		case <-ticker.C:
 		}
 	}
-}
-
-func createAdmin(ctx context.Context, ids *identity.Service, username string) error {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		return errors.New("create-admin requires an interactive terminal")
-	}
-	_, _ = fmt.Fprint(os.Stderr, "Administrator password: ")
-	password, err := term.ReadPassword(fd)
-	_, _ = fmt.Fprintln(os.Stderr)
-	if err != nil {
-		return err
-	}
-	defer clear(password)
-	_, _ = fmt.Fprint(os.Stderr, "Confirm password: ")
-	confirmation, err := term.ReadPassword(fd)
-	_, _ = fmt.Fprintln(os.Stderr)
-	if err != nil {
-		return err
-	}
-	defer clear(confirmation)
-	if !bytes.Equal(password, confirmation) {
-		return errors.New("passwords do not match")
-	}
-	if _, err := ids.Create(ctx, username, string(password), acl.Admin); err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintln(os.Stdout, "Administrator created")
-	return nil
 }

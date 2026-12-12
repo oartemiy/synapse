@@ -89,7 +89,7 @@ func (p *handler) inviteForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	invitation, err := p.projects.Invite(r.Context(), session.Principal(), r.PathValue("project"), r.PostForm.Get("username"), "")
+	invitation, err := p.projects.Invite(r.Context(), session.Principal(), r.PathValue("project"), r.PostForm.Get("username"), acl.ProjectRole(r.PostForm.Get("role")))
 	if err != nil {
 		projectError(w, err)
 		return

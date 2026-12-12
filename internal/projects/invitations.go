@@ -28,10 +28,7 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 	}
 
 	var invitation Invitation
-	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {
-		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.ManageProjectMembers) {
-			return ErrNotFound
-		}
+	err := s.withMembershipManager(ctx, actor, projectID, func(project LockedProject, tx ProjectTransaction) error {
 		if !acl.ValidProjectRole(role) || !identity.ValidUsername(username) {
 			return ErrInvalid
 		}
@@ -49,7 +46,7 @@ func (s *Service) Invite(ctx context.Context, actor acl.Principal, projectID, us
 		invitation = Invitation{ID: id, ProjectID: project.ID, ProjectName: project.Name, Role: role}
 		return nil
 	})
-	if errors.Is(err, ErrProjectNotFound) {
+	if errors.Is(err, ErrForbidden) {
 		return Invitation{}, ErrNotFound
 	}
 	if err != nil {

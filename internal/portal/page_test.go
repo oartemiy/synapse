@@ -40,9 +40,9 @@ func TestProjectPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := app.NewHandler(cfg, ids, service, oidc)
-	signIn := func(name string, role acl.Role) (*browser, identity.User) {
+	signIn := func(name string) (*browser, identity.User) {
 		t.Helper()
-		user, err := ids.Create(ctx, name, password, role)
+		user, err := ids.Register(ctx, name, password)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,10 +50,10 @@ func TestProjectPages(t *testing.T) {
 		b.login(t, name)
 		return b, user
 	}
-	owner, ownerAccount := signIn("page_owner", acl.Member)
-	editor, editorAccount := signIn("page_editor", acl.Member)
-	viewer, viewerAccount := signIn("page_viewer", acl.Member)
-	admin, adminAccount := signIn("page_admin", acl.Admin)
+	owner, ownerAccount := signIn("page_owner")
+	editor, editorAccount := signIn("page_editor")
+	viewer, viewerAccount := signIn("page_viewer")
+	outsider, outsiderAccount := signIn("page_outsider")
 	anonymous := newBrowser(handler)
 	createProject := func(name string) projects.Project {
 		t.Helper()
@@ -65,6 +65,10 @@ func TestProjectPages(t *testing.T) {
 	}
 	project := createProject("Research")
 	other := createProject("Another project")
+	otherPage, err := service.CreatePage(ctx, ownerAccount.Principal(), other.ID, projects.PageDraft{Title: "Other project page"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, member := range []struct {
 		account identity.User
 		role    acl.ProjectRole
@@ -92,12 +96,12 @@ func TestProjectPages(t *testing.T) {
 		status(t, response, want)
 		return response
 	}
-	const draft = `{"title":"  Zeta notes  ","content":"\r\n<script>document.body.remove()</script>"}`
+	const draft = `{"title":"  Zeta notes  ","content":"\r\n<script>document.body.remove()</script>\n\n## Finding\n\nPlain **text**"}`
 	const replacement = `{"title":"Updated notes","content":"Changed by an editor"}`
 	get(anonymous, collection, http.StatusUnauthorized)
 	get(anonymous, portalProject+"/pages/new", http.StatusUnauthorized)
 	for _, route := range []string{collection, portalProject, portalProject + "/pages/new"} {
-		get(admin, route, http.StatusNotFound)
+		get(outsider, route, http.StatusNotFound)
 	}
 	status(t, anonymous.request(http.MethodPost, collection, "application/json", draft, nil), http.StatusUnauthorized)
 	status(t, owner.request(http.MethodPost, collection, "application/json", draft, nil), http.StatusForbidden)
@@ -110,13 +114,13 @@ func TestProjectPages(t *testing.T) {
 
 	created := write(owner, http.MethodPost, collection, draft, "", http.StatusCreated)
 	first := decode[projects.Page](t, created)
-	if _, err := repo.ListProjectPages(ctx, project.ID, adminAccount.ID); !errors.Is(err, projects.ErrNotFound) {
+	if _, err := repo.ListProjectPages(ctx, project.ID, outsiderAccount.ID); !errors.Is(err, projects.ErrNotFound) {
 		t.Fatalf("repository loaded page summaries for an unrelated account: %v", err)
 	}
 	if _, err := repo.GetPageRelationship(ctx, first.ID, other.ID, ownerAccount.ID); !errors.Is(err, projects.ErrNotFound) {
 		t.Fatalf("repository loaded content under the wrong project: %v", err)
 	}
-	if _, err := repo.GetPageRelationship(ctx, first.ID, "", adminAccount.ID); !errors.Is(err, projects.ErrNotFound) {
+	if _, err := repo.GetPageRelationship(ctx, first.ID, "", outsiderAccount.ID); !errors.Is(err, projects.ErrNotFound) {
 		t.Fatalf("repository loaded content for an unrelated account: %v", err)
 	}
 	detail := collection + "/" + first.ID
@@ -141,12 +145,23 @@ func TestProjectPages(t *testing.T) {
 		t.Fatal("viewer did not get read-only navigation")
 	}
 	rendered := get(viewer, view, http.StatusOK).Body.String()
-	if strings.Contains(rendered, "<script>") || !strings.Contains(rendered, "&lt;script&gt;") || strings.Contains(rendered, "Edit page") {
-		t.Fatal("viewer body was not escaped or included an edit link")
+	if strings.Contains(rendered, "<script>") || strings.Contains(rendered, "document.body.remove()") ||
+		!strings.Contains(rendered, "<h2>Finding</h2>") || !strings.Contains(rendered, "<p>Plain <strong>text</strong></p>") ||
+		strings.Contains(rendered, "Edit page") {
+		t.Fatal("viewer did not receive rendered Markdown with raw HTML omitted")
+	}
+	if plain := get(viewer, createdForm.Header().Get("Location"), http.StatusOK).Body.String(); !strings.Contains(plain, "<p>"+longContent+"</p>") {
+		t.Fatal("plain text page no longer reads as a paragraph")
 	}
 	edit := get(editor, view+"/edit", http.StatusOK).Body.String()
-	if !strings.Contains(edit, `name="revision" value="1"`) {
-		t.Fatal("editable form is missing the current revision")
+	if !strings.Contains(edit, `name="revision" value="1"`) ||
+		!strings.Contains(edit, `<option value="`+createdForm.Header().Get("Location")+`">Alpha notes</option>`) ||
+		strings.Contains(edit, `<option value="`+view+`">`) || !strings.Contains(edit, "## Finding") {
+		t.Fatal("edit form did not expose the current revision, raw Markdown and other project page")
+	}
+	ownerForm := get(owner, view+"/edit", http.StatusOK).Body.String()
+	if strings.Contains(ownerForm, otherPage.ID) {
+		t.Fatal("link picker included a page from another project")
 	}
 	current := get(viewer, detail, http.StatusOK)
 	tag := current.Header().Get("ETag")
@@ -202,8 +217,8 @@ func TestProjectPages(t *testing.T) {
 	form.Set("title", " ")
 	invalid := editor.form(portalProject+"/pages", form)
 	status(t, invalid, http.StatusBadRequest)
-	if !strings.Contains(invalid.Body.String(), longContent) {
-		t.Fatal("invalid form did not preserve the draft")
+	if !strings.Contains(invalid.Body.String(), longContent) || !strings.Contains(invalid.Body.String(), `<option value="`+view+`">`) {
+		t.Fatal("invalid form did not preserve the draft and link choices")
 	}
 	form.Set("content", strings.Repeat("a", 512*1024))
 	status(t, editor.form(portalProject+"/pages", form), http.StatusRequestEntityTooLarge)

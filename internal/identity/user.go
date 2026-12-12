@@ -16,23 +16,17 @@ var (
 
 type User struct {
 	// ID is the public account identifier and OIDC subject.
-	ID       string   `json:"id"`
-	Username string   `json:"username"`
-	Role     acl.Role `json:"role"`
+	ID       string `json:"id"`
+	Username string `json:"username"`
 }
 
-func (u User) Principal() acl.Principal { return acl.Principal{ID: u.ID, Role: u.Role} }
+func (u User) Principal() acl.Principal { return acl.Principal{ID: u.ID} }
 
 func ValidUsername(username string) bool { return usernamePattern.MatchString(username) }
 
 func (s *Service) Register(ctx context.Context, username, password string) (User, error) {
-	return s.Create(ctx, username, password, acl.Member)
-}
-
-func (s *Service) Create(ctx context.Context, username, password string, role acl.Role) (User, error) {
-	if !ValidUsername(username) || len(password) < 12 || len(password) > 128 ||
-		(role != acl.Admin && role != acl.Member) {
+	if !ValidUsername(username) || len(password) < 12 || len(password) > 128 {
 		return User{}, ErrInput
 	}
-	return s.users.Create(ctx, username, hashPassword(password), role)
+	return s.users.Create(ctx, username, hashPassword(password))
 }

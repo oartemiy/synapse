@@ -100,20 +100,6 @@ func (s *Service) GetPageForEdit(ctx context.Context, actor acl.Principal, pageI
 	return access.Page, nil
 }
 
-func (s *Service) PageCreationProject(ctx context.Context, actor acl.Principal, projectID string) (Project, error) {
-	row, err := s.repository.GetRelationship(ctx, projectID, actor.ID)
-	if err != nil {
-		return Project{}, err
-	}
-	if !acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.ReadPage) {
-		return Project{}, ErrNotFound
-	}
-	if !acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.EditPage) {
-		return Project{}, ErrForbidden
-	}
-	return row.Project, nil
-}
-
 func (s *Service) CreatePage(ctx context.Context, actor acl.Principal, projectID string, draft PageDraft) (Page, error) {
 	value, validationErr := normalizePageDraft(draft)
 	var created Page

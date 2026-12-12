@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 
-	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/database"
 	db "github.com/oartemiy/synapse/internal/database/sqlc"
 	"github.com/oartemiy/synapse/internal/identity"
@@ -22,7 +21,7 @@ func (r *postgresRepository) AccessToken(ctx context.Context, id string) (Access
 		return AccessToken{}, lookupError(err)
 	}
 	return AccessToken{
-		User:     identity.User{ID: database.FormatID(row.UserID), Username: row.Username, Role: acl.Role(row.Role)},
+		User:     identity.User{ID: database.FormatID(row.UserID), Username: row.Username},
 		ClientID: row.ClientID, Scopes: row.Scopes, Resource: row.Resource, ExpiresAt: row.ExpiresAt.Time,
 	}, nil
 }

@@ -1,11 +1,16 @@
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
+const { readFile } = require('node:fs/promises');
 const { chromium } = require('playwright');
 const { register, login } = require('./browser-auth.cjs');
 
 const portal = process.env.SYNAPSE_TEST_PORTAL_URL || 'http://portal.localhost:8080';
 const suffix = randomBytes(5).toString('hex');
 const password = randomBytes(20).toString('hex');
+const externalURL = 'https://gitlab.com/gitlab-org/gitlab';
+const filename = 'измерения.csv';
+const fileBytes = Buffer.from('sample,value\n1,2\n');
 
 function check(response, status) {
   assert.equal(response.status(), status, 'unexpected HTTP status');
@@ -27,6 +32,25 @@ async function acceptInvitation(page, project, name) {
 async function fillPage(page, title, text) {
   await page.getByLabel('Title', { exact: true }).fill(title);
   await page.getByLabel('Text', { exact: true }).fill(text);
+}
+
+async function savePage(page, title) {
+  await page.getByRole('button', { name: 'Save page', exact: true }).click();
+  await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  return page.url();
+}
+
+function attachStorage(projectID) {
+  const args = ['storage', 'attach', '--project', projectID, '--backend', 'local', '--class', 'hot', '--default'];
+  const binary = process.env.SYNAPSE_TEST_PORTAL_BINARY;
+  if (binary) {
+    execFileSync(binary, args, { stdio: 'inherit' });
+    return;
+  }
+  const composeProject = process.env.SYNAPSE_DEMO_COMPOSE_PROJECT;
+  execFileSync('docker', ['compose', '--env-file', process.env.SYNAPSE_DEMO_ENV_FILE || 'deployments/.env',
+    '-f', 'deployments/compose.yaml', ...(composeProject ? ['-p', composeProject] : []),
+    'exec', '-T', 'portal', 'synapse', ...args], { stdio: 'inherit' });
 }
 
 async function run() {
@@ -53,55 +77,103 @@ async function run() {
         data: { username, role },
       }), 201);
     }
+    await owner.getByRole('link', { name: 'Create page', exact: true }).click();
+    await fillPage(owner, 'Методика', 'Описание эксперимента.');
+    const methodology = await savePage(owner, 'Методика');
+    assert.equal(await owner.locator('.page-content p').textContent(), 'Описание эксперимента.');
+    await owner.getByRole('link', { name: 'Back to project', exact: true }).click();
+    await owner.getByRole('link', { name: 'Create page', exact: true }).click();
+    await fillPage(owner, 'Результаты', 'Собранные измерения.');
+    const results = await savePage(owner, 'Результаты');
+    const resultsPath = new URL(results).pathname;
+    console.log('OK owner created both pages and plain text still rendered');
+
+    await owner.goto(methodology + '/edit');
+    const text = owner.getByLabel('Text', { exact: true });
+    const draft = [
+      '## Эксперимент', '', '- **Выборка**', '- *Измерения*', '',
+      '```python', 'print("trial")', '```', '',
+      '[Репозиторий GitLab](' + externalURL + ')', '',
+      '<script>document.body.replaceChildren()</script>', '',
+      '[Небезопасная ссылка](javascript:void%280%29)', '',
+    ].join('\n') + '\n';
+    await text.fill(draft);
+    const choices = owner.getByLabel('Project page', { exact: true });
+    assert.deepEqual(await choices.locator('option').allTextContents(), ['Choose a page', 'Результаты']);
+    await choices.selectOption({ label: 'Результаты' });
+    await owner.getByRole('button', { name: 'Insert link', exact: true }).click();
+    const markdown = draft + '[Результаты](' + resultsPath + ')';
+    assert.equal(await text.inputValue(), markdown);
+    await savePage(owner, 'Методика');
+
+    attachStorage(projectID);
+    await owner.goto(project + '/artifacts');
+    await owner.getByLabel('File (up to 100 MiB)', { exact: true }).setInputFiles({
+      name: filename, mimeType: 'text/csv', buffer: fileBytes,
+    });
+    await owner.getByRole('button', { name: 'Upload file', exact: true }).click();
+    await owner.getByRole('link', { name: filename, exact: true }).waitFor();
+    await owner.goto(methodology);
+    await owner.getByLabel('Project artifact', { exact: true }).selectOption({ label: filename + ' (' + fileBytes.length + ' bytes)' });
+    await owner.getByRole('button', { name: 'Attach file', exact: true }).click();
+    await owner.getByRole('link', { name: filename, exact: true }).waitFor();
+    console.log('OK owner inserted the project link, saved Markdown and attached a file');
+
     await acceptInvitation(editor, project, projectName);
     await acceptInvitation(viewer, project, projectName);
-    await viewer.getByText('No pages yet.', { exact: true }).waitFor();
     assert.equal(await viewer.getByRole('link', { name: 'Create page', exact: true }).count(), 0);
-
-    await owner.getByRole('link', { name: 'Create page', exact: true }).click();
-    const original = '\n<script>hello</script>\nFirst notes';
-    await fillPage(owner, 'Field notes', original);
-    await owner.getByRole('button', { name: 'Save page', exact: true }).click();
-    await owner.getByRole('heading', { name: 'Field notes', exact: true }).waitFor();
-    const detail = owner.url();
-    console.log('OK owner created a page through the portal');
-
-    await viewer.reload();
-    await viewer.getByRole('link', { name: 'Field notes', exact: true }).click();
-    await viewer.waitForURL(detail);
-    assert.equal(await viewer.locator('pre').textContent(), original);
+    await viewer.getByRole('link', { name: 'Методика', exact: true }).click();
+    await viewer.waitForURL(methodology);
+    await viewer.getByRole('heading', { name: 'Эксперимент', exact: true }).waitFor();
+    assert.equal(await viewer.locator('.page-content li strong').textContent(), 'Выборка');
+    assert.equal(await viewer.locator('.page-content li em').textContent(), 'Измерения');
+    assert.equal(await viewer.locator('.page-content pre code').textContent(), 'print("trial")\n');
+    assert.equal(await viewer.getByRole('link', { name: 'Репозиторий GitLab' }).getAttribute('href'), externalURL);
+    assert.equal(await viewer.getByRole('link', { name: 'Небезопасная ссылка' }).count(), 0);
     assert.equal(await viewer.locator('script').count(), 0);
     assert.equal(await viewer.getByRole('link', { name: 'Edit page', exact: true }).count(), 0);
-    check(await viewer.request.get(detail + '/edit'), 403);
-    console.log('OK viewer navigated to the page and saw escaped text');
+    check(await viewer.request.get(methodology + '/edit'), 403);
+    const restPage = await viewer.request.get(portal + '/api' + new URL(methodology).pathname);
+    check(restPage, 200);
+    assert.equal((await restPage.json()).content, markdown);
+    const attached = viewer.getByRole('link', { name: filename, exact: true });
+    const downloadURL = new URL(await attached.getAttribute('href'), portal).href;
+    const [download] = await Promise.all([viewer.waitForEvent('download'), attached.click()]);
+    assert.equal(download.suggestedFilename(), filename);
+    assert.deepEqual(await readFile(await download.path()), fileBytes);
+    const relatedPage = viewer.getByRole('link', { name: 'Результаты', exact: true });
+    const savedLink = new URL(await relatedPage.getAttribute('href'), portal).href;
+    await relatedPage.click();
+    await viewer.waitForURL(results);
+    await viewer.getByRole('heading', { name: 'Результаты', exact: true }).waitFor();
+    console.log('OK viewer followed the link, read rendered Markdown and downloaded matching bytes');
 
-    await owner.getByRole('link', { name: 'Edit page', exact: true }).click();
-    assert.equal(await owner.getByLabel('Text', { exact: true }).inputValue(), original);
-    await fillPage(owner, 'Owner draft', 'Unsaved owner draft');
-    await editor.goto(detail);
-    await editor.getByRole('link', { name: 'Edit page', exact: true }).click();
-    await fillPage(editor, 'Updated notes', 'Saved by editor');
+    await editor.goto(results + '/edit');
+    await fillPage(editor, 'Черновик', 'Несохранённая правка');
+    await owner.goto(results + '/edit');
+    assert.equal(await owner.getByLabel('Text', { exact: true }).inputValue(), 'Собранные измерения.');
+    await owner.getByLabel('Title', { exact: true }).fill('Результаты эксперимента');
+    assert.equal(await savePage(owner, 'Результаты эксперимента'), results);
+    const response = editor.waitForResponse(res => res.request().method() === 'POST' && res.url() === results + '/edit');
     await editor.getByRole('button', { name: 'Save page', exact: true }).click();
-    await editor.waitForURL(detail);
-    const response = owner.waitForResponse(res => res.request().method() === 'POST' && res.url() === detail + '/edit');
-    await owner.getByRole('button', { name: 'Save page', exact: true }).click();
     check(await response, 409);
-    await owner.getByRole('heading', { name: 'Your unsaved draft', exact: true }).waitFor();
-    assert.equal(await owner.getByLabel('Text', { exact: true }).inputValue(), 'Unsaved owner draft');
-    assert.equal(await owner.locator('pre').textContent(), 'Saved by editor');
-    console.log('OK editor saved and the stale form preserved the owner draft');
+    await editor.getByRole('heading', { name: 'Your unsaved draft', exact: true }).waitFor();
+    assert.equal(await editor.getByLabel('Text', { exact: true }).inputValue(), 'Несохранённая правка');
+    await viewer.goto(methodology);
+    await relatedPage.click();
+    await viewer.waitForURL(results);
+    await viewer.getByRole('heading', { name: 'Результаты эксперимента', exact: true }).waitFor();
+    console.log('OK stale edit returned 409 and the same link opened the renamed page');
 
-    await viewer.reload();
-    await viewer.getByRole('heading', { name: 'Updated notes', exact: true }).waitFor();
-    assert.equal(await viewer.locator('pre').textContent(), 'Saved by editor');
     const profile = await viewer.request.get(portal + '/api/me');
     check(profile, 200);
     check(await owner.request.delete(api + '/members/' + (await profile.json()).id, {
       headers: { 'X-CSRF-Token': csrf },
     }), 204);
-    check(await viewer.reload(), 404);
+    check(await viewer.goto(savedLink), 404);
+    check(await viewer.request.get(downloadURL), 404);
     check(await viewer.request.get(portal + '/api/me'), 200);
-    console.log('OK revoked viewer lost page access with the same portal session');
+    console.log('OK saved page and file URLs returned 404 with the same portal session');
   } finally {
     await browser.close();
   }

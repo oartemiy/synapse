@@ -20,9 +20,9 @@ import (
 
 func TestArtifactMove(t *testing.T) {
 	f := newArtifactFixture(t)
-	owner, ownerBrowser := f.account(t, "move_owner", acl.Member)
-	editor, editorBrowser := f.account(t, "move_editor", acl.Member)
-	viewer, viewerBrowser := f.account(t, "move_viewer", acl.Member)
+	owner, ownerBrowser := f.account(t, "move_owner")
+	editor, editorBrowser := f.account(t, "move_editor")
+	viewer, viewerBrowser := f.account(t, "move_viewer")
 	project, page := f.project(t, owner, "Move experiment", map[identity.User]acl.ProjectRole{editor: acl.Editor, viewer: acl.Viewer})
 	other, _ := f.project(t, owner, "Separate project", nil)
 	source := f.connect(t, project.ID, "local", "hot", true)
@@ -101,8 +101,8 @@ func TestArtifactMove(t *testing.T) {
 
 func TestArtifactMoveConcurrentPublication(t *testing.T) {
 	f := newArtifactFixture(t)
-	owner, _ := f.account(t, "parallel_owner", acl.Member)
-	editor, _ := f.account(t, "parallel_editor", acl.Member)
+	owner, _ := f.account(t, "parallel_owner")
+	editor, _ := f.account(t, "parallel_editor")
 	project, _ := f.project(t, owner, "Concurrent moves", map[identity.User]acl.ProjectRole{editor: acl.Editor})
 	f.connect(t, project.ID, "local", "hot", true)
 	target := f.connect(t, project.ID, "second", "hot", false)
@@ -164,7 +164,7 @@ func TestArtifactMoveConcurrentPublication(t *testing.T) {
 
 func TestNewVersionSupersedesInFlightMove(t *testing.T) {
 	f := newArtifactFixture(t)
-	owner, _ := f.account(t, "version_move_owner", acl.Member)
+	owner, _ := f.account(t, "version_move_owner")
 	project, _ := f.project(t, owner, "Concurrent move and version", nil)
 	local := f.connect(t, project.ID, "local", "hot", true)
 	target := f.connect(t, project.ID, "second", "hot", false)

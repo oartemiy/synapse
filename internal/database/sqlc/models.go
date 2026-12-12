@@ -146,8 +146,3 @@ type User struct {
 	Username     string
 	PasswordHash string
 }
-
-type UserRole struct {
-	UserID pgtype.UUID
-	Role   string
-}

@@ -36,11 +36,6 @@ type pageAttachments struct {
 	NextChoices string
 }
 
-type pageDetail struct {
-	projects.PageAccess
-	pageAttachments
-}
-
 func (p *handler) artifactsPage(w http.ResponseWriter, r *http.Request) {
 	session, ok := p.require(w, r)
 	if !ok {
@@ -91,7 +86,7 @@ func (p *handler) attachmentView(w http.ResponseWriter, r *http.Request, actor a
 	if err != nil {
 		return pageAttachments{}, err
 	}
-	path := "/projects/" + result.ProjectID + "/pages/" + result.ID
+	path := projectPagePath(result.ProjectID, result.ID)
 	view := pageAttachments{
 		Attachments: artifactLinks(list.Items), Next: artifactPageURL(path, "attachments", list.NextCursor),
 	}

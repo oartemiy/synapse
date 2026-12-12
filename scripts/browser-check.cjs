@@ -35,7 +35,7 @@ async function run() {
       requireStatus(response, 200);
       const profile = await response.json();
       assert.equal(profile.username, username);
-      assert.equal(profile.role, 'member');
+      assert.equal(Object.hasOwn(profile, 'role'), false);
       assert.match(profile.id, /^[0-9a-f]{32}$/);
 
       await page.getByRole('link', { name: 'Open JupyterHub' }).click();

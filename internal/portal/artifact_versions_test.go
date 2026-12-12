@@ -18,9 +18,9 @@ type versionResponse struct {
 
 func TestArtifactVersioning(t *testing.T) {
 	f := newArtifactFixture(t)
-	owner, ownerBrowser := f.account(t, "version_owner", acl.Member)
-	editor, editorBrowser := f.account(t, "version_editor", acl.Member)
-	viewer, viewerBrowser := f.account(t, "version_viewer", acl.Member)
+	owner, ownerBrowser := f.account(t, "version_owner")
+	editor, editorBrowser := f.account(t, "version_editor")
+	viewer, viewerBrowser := f.account(t, "version_viewer")
 	project, page := f.project(t, owner, "Version history", map[identity.User]acl.ProjectRole{editor: acl.Editor, viewer: acl.Viewer})
 	f.connect(t, project.ID, "local", "hot", true)
 	second := f.connect(t, project.ID, "second", "hot", false)

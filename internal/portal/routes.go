@@ -6,20 +6,34 @@ import (
 
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
 	"github.com/oartemiy/synapse/internal/projects"
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
-const pageBodyLimit = 512 * 1024
+const (
+	pageBodyLimit      = 512 * 1024
+	createPageForm     = "POST /projects/{project}/pages"
+	updatePageForm     = "POST /projects/{project}/pages/{page}/edit"
+	newPageForm        = "GET /projects/{project}/pages/new"
+	editPageForm       = "GET /projects/{project}/pages/{page}/edit"
+	PageLinkScriptPath = "/assets/page-links.js"
+)
+
+func IsPageFormRoute(pattern string) bool {
+	switch pattern {
+	case newPageForm, editPageForm, createPageForm, updatePageForm:
+		return true
+	}
+	return false
+}
 
 func Register(
 	mux *http.ServeMux, mount func(string, http.Handler),
-	cfg config.Config, ids *identity.Service, memberCreator members.Creator,
+	cfg config.Config, ids *identity.Service,
 	projectService *projects.Service, oidc browserAuthorization,
 ) {
 	p := &handler{
-		cfg: cfg, ids: ids, members: memberCreator, projects: projectService,
+		cfg: cfg, ids: ids, projects: projectService,
 		oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://"), artifactWrites: make(chan struct{}, 4),
 	}
 	handle := func(pattern string, handler http.HandlerFunc) {
@@ -35,7 +49,6 @@ func Register(
 	handle("POST /register", p.registerForm)
 	handle("POST /api/register", p.registerAPI)
 	handle("POST /logout", p.logout)
-	handle("POST /users", p.createUserForm)
 	handle("GET /projects", p.projectsPage)
 	handle("POST /projects", p.createProjectForm)
 	handle("GET /projects/{project}", p.projectPage)
@@ -48,9 +61,10 @@ func Register(
 	handle("GET /publications", p.publicationCatalog)
 	handle("GET /publications/{publication}", p.readPublication)
 	mux.Handle("GET /publications/{publication}/pages/{page}/files/{version}/download", artifactTransfer(p.downloadPublishedFile, 0))
-	handle("GET /projects/{project}/pages/new", p.newPage)
+	handle(newPageForm, p.newPage)
 	handle("GET /projects/{project}/pages/{page}", p.readPage)
-	handle("GET /projects/{project}/pages/{page}/edit", p.editPage)
+	handle(editPageForm, p.editPage)
+	handle("GET "+PageLinkScriptPath, servePageLinkScript)
 	handle("GET /projects/{project}/artifacts", p.artifactsPage)
 	mux.Handle("POST /projects/{project}/artifacts", artifactTransfer(p.uploadArtifactForm, uploadBodyLimit))
 	handle("POST /projects/{project}/pages/{page}/attachments", p.attachArtifactForm)
@@ -67,12 +81,11 @@ func Register(
 	mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/versions/{version}/download", artifactTransfer(p.downloadArtifact, 0))
 	mux.Handle("POST /projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactForm, moveBodyLimit))
 	mux.Handle("PUT /api/projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactAPI, moveBodyLimit))
-	pageWrite("POST /projects/{project}/pages", p.createPageForm)
-	pageWrite("POST /projects/{project}/pages/{page}/edit", p.updatePageForm)
+	pageWrite(createPageForm, p.createPageForm)
+	pageWrite(updatePageForm, p.updatePageForm)
 	handle("POST /projects/{project}/invitations", p.inviteForm)
 	handle("POST /project-invitations/{invitation}/accept", p.acceptInvitationForm)
 	handle("GET /api/me", p.me)
-	handle("POST /api/users", p.createUserAPI)
 	handle("GET /api/projects", p.listProjects)
 	handle("POST /api/projects", p.createProject)
 	handle("GET /api/projects/{project}", p.getProject)

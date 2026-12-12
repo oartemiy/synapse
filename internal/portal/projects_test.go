@@ -23,30 +23,29 @@ func TestProjectAccess(t *testing.T) {
 		Clients: []config.Client{{ID: "public", RedirectURIs: []string{callback}}},
 	}
 	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
-	createUser := func(name string, role acl.Role) identity.User {
+	createUser := func(name string) identity.User {
 		t.Helper()
-		user, err := ids.Create(t.Context(), name, password, role)
+		user, err := ids.Register(t.Context(), name, password)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return user
 	}
-	ownerAccount := createUser("owner", acl.Member)
-	readerAccount := createUser("reader", acl.Member)
-	adminAccount := createUser("admin", acl.Admin)
+	ownerAccount := createUser("owner")
+	readerAccount := createUser("reader")
+	outsiderAccount := createUser("outsider")
 	protocol, err := provider.New(t.Context(), pool, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	service := projects.NewWithRepository(projectpostgres.NewRepository(pool))
 	handler := app.NewHandler(cfg, ids, service, protocol)
-	anonymous, owner, reader, admin := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
+	anonymous, owner, reader, outsider := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
 	owner.login(t, ownerAccount.Username)
 	reader.login(t, readerAccount.Username)
-	admin.login(t, adminAccount.Username)
+	outsider.login(t, outsiderAccount.Username)
 
 	const collection = "/api/projects"
-	const read = `{"permission":"read"}`
 	const editorRole = `{"role":"editor"}`
 	const viewerRole = `{"role":"viewer"}`
 	mutate := func(actor *browser, method, path, body string, want int) *projects.Project {
@@ -95,16 +94,16 @@ func TestProjectAccess(t *testing.T) {
 	if project.OwnerID != ownerAccount.ID || project.Name != "Исследование" {
 		t.Fatalf("unexpected project: %+v", project)
 	}
-	adminProject := mutate(admin, http.MethodPost, collection, `{"name":"Личный проект администратора"}`, http.StatusCreated)
+	outsiderProject := mutate(outsider, http.MethodPost, collection, `{"name":"Личный проект другого пользователя"}`, http.StatusCreated)
 	assertList(owner, project.ID)
-	assertList(admin, adminProject.ID)
+	assertList(outsider, outsiderProject.ID)
 	assertList(reader)
 
 	path := collection + "/" + project.ID
 	memberPath := path + "/members/" + readerAccount.ID
 	get(owner, path, http.StatusOK)
-	get(admin, collection+"/"+adminProject.ID, http.StatusOK)
-	get(admin, path, http.StatusNotFound)
+	get(outsider, collection+"/"+outsiderProject.ID, http.StatusOK)
+	get(outsider, path, http.StatusNotFound)
 	get(reader, path, http.StatusNotFound)
 	// Missing projects keep the same mutation statuses as inaccessible projects.
 	missingPath := collection + "/00000000000000000000000000000000"
@@ -112,26 +111,21 @@ func TestProjectAccess(t *testing.T) {
 	mutate(owner, http.MethodPost, missingPath+"/invitations", `{"username":"reader"}`, http.StatusNotFound)
 	mutate(owner, http.MethodPut, missingMember, editorRole, http.StatusForbidden)
 	mutate(owner, http.MethodDelete, missingMember, "", http.StatusForbidden)
-	mutate(admin, http.MethodDelete, missingMember, "", http.StatusNoContent)
+	mutate(outsider, http.MethodDelete, missingMember, "", http.StatusForbidden)
 
-	mutate(owner, http.MethodPut, memberPath, read, http.StatusForbidden)
-	mutate(admin, http.MethodPut, path+"/members/"+adminAccount.ID, read, http.StatusForbidden)
-	mutate(admin, http.MethodPut, path+"/members/unknown", read, http.StatusNotFound)
-	mutate(admin, http.MethodPut, memberPath, `{"permission":"admin"}`, http.StatusBadRequest)
-	status(t, admin.request(http.MethodPut, memberPath, "application/json", read, nil), http.StatusForbidden)
-
-	mutate(admin, http.MethodPut, memberPath, read, http.StatusNotFound)
+	mutate(owner, http.MethodPut, memberPath, `{"permission":"read"}`, http.StatusBadRequest)
+	mutate(owner, http.MethodPut, memberPath, `{"permission":"read","role":"editor"}`, http.StatusBadRequest)
+	status(t, owner.request(http.MethodPut, memberPath, "application/json", editorRole, nil), http.StatusForbidden)
+	mutate(outsider, http.MethodPut, memberPath, editorRole, http.StatusForbidden)
 	invitation, err := service.Invite(t.Context(), ownerAccount.Principal(), project.ID, readerAccount.Username, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	mutate(admin, http.MethodPut, memberPath, read, http.StatusNotFound)
+	mutate(owner, http.MethodPut, memberPath, editorRole, http.StatusNotFound)
 	if _, err := service.AcceptInvitation(t.Context(), readerAccount.Principal(), invitation.ID); err != nil {
 		t.Fatal(err)
 	}
-	mutate(admin, http.MethodPut, memberPath, read, http.StatusNoContent)
-	mutate(admin, http.MethodPut, memberPath, editorRole, http.StatusForbidden)
-	mutate(admin, http.MethodPut, memberPath, `{"permission":"read","role":"editor"}`, http.StatusBadRequest)
+	mutate(outsider, http.MethodPut, memberPath, editorRole, http.StatusForbidden)
 	mutate(owner, http.MethodPut, memberPath, `{"role":"owner"}`, http.StatusBadRequest)
 
 	second := mutate(owner, http.MethodPost, collection, `{"name":"Second research project"}`, http.StatusCreated)
@@ -140,7 +134,7 @@ func TestProjectAccess(t *testing.T) {
 	invitePath := secondPath + "/invitations"
 	inviteEditor := `{"username":"reader","role":"editor"}`
 	mutate(owner, http.MethodPut, secondMemberPath, editorRole, http.StatusNotFound)
-	mutate(admin, http.MethodPost, invitePath, inviteEditor, http.StatusNotFound)
+	mutate(outsider, http.MethodPost, invitePath, inviteEditor, http.StatusNotFound)
 	mutate(owner, http.MethodPost, invitePath, `{"username":"reader","role":"unknown"}`, http.StatusBadRequest)
 	offered := owner.request(http.MethodPost, invitePath, "application/json", inviteEditor,
 		map[string]string{"X-CSRF-Token": owner.cookies["__Host-synapse_browser"].Value})
@@ -165,11 +159,22 @@ func TestProjectAccess(t *testing.T) {
 	}
 	assertRole(project.ID, acl.Viewer)
 	assertRole(second.ID, acl.Editor)
-	mutate(reader, http.MethodPost, invitePath, `{"username":"admin","role":"editor"}`, http.StatusNotFound)
+	mutate(reader, http.MethodPost, invitePath, `{"username":"outsider","role":"editor"}`, http.StatusNotFound)
 	mutate(reader, http.MethodPut, secondMemberPath, viewerRole, http.StatusForbidden)
 	mutate(reader, http.MethodDelete, secondMemberPath, "", http.StatusForbidden)
-	mutate(admin, http.MethodPut, secondMemberPath, read, http.StatusNoContent)
-	assertRole(second.ID, acl.Editor)
+	mutate(outsider, http.MethodPut, secondMemberPath, viewerRole, http.StatusForbidden)
+	mutate(outsider, http.MethodDelete, secondMemberPath, "", http.StatusForbidden)
+
+	outsiderInvitation, err := service.Invite(t.Context(), ownerAccount.Principal(), second.ID, outsiderAccount.Username, acl.Viewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate(outsider, http.MethodPost, "/api/project-invitations/"+outsiderInvitation.ID+"/accept", "", http.StatusNoContent)
+	outsiderMembership := secondPath + "/members/" + outsiderAccount.ID
+	mutate(reader, http.MethodPut, outsiderMembership, editorRole, http.StatusForbidden)
+	mutate(reader, http.MethodDelete, outsiderMembership, "", http.StatusForbidden)
+	get(outsider, secondPath, http.StatusOK)
+
 	mutate(owner, http.MethodPut, secondMemberPath, viewerRole, http.StatusNoContent)
 	assertRole(second.ID, acl.Viewer)
 	mutate(owner, http.MethodPut, secondMemberPath, editorRole, http.StatusNoContent)
@@ -177,17 +182,18 @@ func TestProjectAccess(t *testing.T) {
 	mutate(owner, http.MethodDelete, secondMemberPath, "", http.StatusNoContent)
 	get(reader, secondPath, http.StatusNotFound)
 
-	get(admin, path, http.StatusNotFound)
+	get(outsider, path, http.StatusNotFound)
 	get(reader, path, http.StatusOK)
 	assertList(reader, project.ID)
 	mutate(reader, http.MethodDelete, memberPath, "", http.StatusForbidden)
-	status(t, admin.request(http.MethodDelete, memberPath, "", "", nil), http.StatusForbidden)
-	mutate(admin, http.MethodDelete, memberPath, "", http.StatusNoContent)
-	mutate(admin, http.MethodDelete, memberPath, "", http.StatusNoContent)
+	status(t, owner.request(http.MethodDelete, memberPath, "", "", nil), http.StatusForbidden)
+	mutate(outsider, http.MethodDelete, memberPath, "", http.StatusForbidden)
+	mutate(owner, http.MethodDelete, memberPath, "", http.StatusNoContent)
+	mutate(owner, http.MethodDelete, memberPath, "", http.StatusNoContent)
 	get(reader, path, http.StatusNotFound)
 	assertList(reader)
 
-	mutate(admin, http.MethodDelete, path+"/members/"+ownerAccount.ID, "", http.StatusNoContent)
+	mutate(outsider, http.MethodDelete, path+"/members/"+ownerAccount.ID, "", http.StatusForbidden)
 	get(owner, path, http.StatusOK)
 	assertList(owner, project.ID, second.ID)
 }
