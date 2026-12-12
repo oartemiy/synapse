@@ -80,23 +80,12 @@ func (p *handler) updateProjectMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Permission *string          `json:"permission"`
-		Role       *acl.ProjectRole `json:"role"`
+		Role acl.ProjectRole `json:"role"`
 	}
 	if !readJSON(w, r, &input) {
 		return
 	}
-	ctx, actor := r.Context(), session.Principal()
-	projectID, userID := r.PathValue("project"), r.PathValue("user")
-	var err error
-	switch {
-	case input.Permission != nil && input.Role == nil:
-		err = p.projects.ConfirmLegacyMemberRead(ctx, actor, projectID, userID, *input.Permission)
-	case input.Role != nil && input.Permission == nil:
-		err = p.projects.UpdateMemberRole(ctx, actor, projectID, userID, *input.Role)
-	default:
-		err = projects.ErrInvalid
-	}
+	err := p.projects.UpdateMemberRole(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"), input.Role)
 	if err != nil {
 		projectError(w, err)
 		return

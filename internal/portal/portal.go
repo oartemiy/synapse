@@ -6,7 +6,6 @@ import (
 
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
 	"github.com/oartemiy/synapse/internal/projects"
 	"github.com/oartemiy/synapse/internal/provider"
 )
@@ -24,7 +23,6 @@ type browserAuthorization interface {
 type handler struct {
 	cfg            config.Config
 	ids            *identity.Service
-	members        members.Creator
 	projects       *projects.Service
 	oidc           browserAuthorization
 	secure         bool

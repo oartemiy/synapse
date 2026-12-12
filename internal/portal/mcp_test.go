@@ -17,7 +17,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
-	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
@@ -82,17 +81,17 @@ func TestMCPProjects(t *testing.T) {
 		},
 	}
 	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
-	account := func(name string, role acl.Role) identity.User {
+	account := func(name string) identity.User {
 		t.Helper()
-		user, err := ids.Create(t.Context(), name, password, role)
+		user, err := ids.Register(t.Context(), name, password)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return user
 	}
-	ownerAccount := account("owner", acl.Member)
-	readerAccount := account("reader", acl.Member)
-	adminAccount := account("admin", acl.Admin)
+	ownerAccount := account("owner")
+	readerAccount := account("reader")
+	outsiderAccount := account("outsider")
 	service := projects.NewWithRepository(projectpostgres.NewRepository(pool))
 	shared, err := service.Create(t.Context(), ownerAccount.Principal(), "Shared research")
 	if err != nil {
@@ -116,9 +115,9 @@ func TestMCPProjects(t *testing.T) {
 		addr := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8080}
 		synapseHandler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, addr)))
 	})
-	owner, reader, client, admin := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
+	owner, reader, client, outsider := newBrowser(handler), newBrowser(handler), newBrowser(handler), newBrowser(handler)
 	owner.login(t, ownerAccount.Username)
-	admin.login(t, adminAccount.Username)
+	outsider.login(t, outsiderAccount.Username)
 
 	const legacy = "2025-11-25"
 	const current = "2026-07-28"
@@ -248,7 +247,7 @@ func TestMCPProjects(t *testing.T) {
 	readerToken := grant(reader, readerAccount, true, config.ProjectsReadScope, config.PagesReadScope)
 	projectsOnly := grant(reader, readerAccount, false, config.ProjectsReadScope)
 	pagesOnly := grant(reader, readerAccount, false, config.PagesReadScope)
-	adminToken := grant(admin, adminAccount, false, config.PagesReadScope)
+	outsiderToken := grant(outsider, outsiderAccount, false, config.PagesReadScope)
 	status(t, client.request(http.MethodGet, "/userinfo", "", "", map[string]string{"Authorization": "Bearer " + readerToken}), http.StatusForbidden)
 
 	hub := options("hub", callback, "openid profile", "")
@@ -393,15 +392,17 @@ func TestMCPProjects(t *testing.T) {
 	restPage(reader, private.ID, privatePage.ID, http.StatusNotFound)
 	restPage(reader, shared.ID, privatePage.ID, http.StatusNotFound)
 	restPage(owner, private.ID, sharedPage.ID, http.StatusNotFound)
-	restPage(admin, shared.ID, sharedPage.ID, http.StatusNotFound)
-	assertToolError(callPage(adminToken, sharedPage.ID), "page not found")
+	restPage(outsider, shared.ID, sharedPage.ID, http.StatusNotFound)
+	assertToolError(callPage(outsiderToken, sharedPage.ID), "page not found")
 	assertToolError(callPage(readerToken, privatePage.ID), "page not found")
 	assertToolError(callPage(readerToken, "unknown"), "page not found")
 	assertToolError(callPage(projectsOnly, sharedPage.ID), "insufficient scope: pages:read")
 	assertToolError(mcpPost(client, pagesOnly, current, "list_projects", listProjects), "insufficient scope: projects:read")
-	if err := service.RevokeMembership(t.Context(), adminAccount.Principal(), shared.ID, readerAccount.ID); err != nil {
-		t.Fatal(err)
-	}
+	membership := "/api/projects/" + shared.ID + "/members/" + readerAccount.ID
+	status(t, outsider.request(http.MethodDelete, membership, "", "", pageWriteHeaders(outsider, "")), http.StatusForbidden)
+	status(t, owner.request(http.MethodDelete, membership, "", "", pageWriteHeaders(owner, "")), http.StatusNoContent)
+	status(t, reader.request(http.MethodGet, "/projects/"+shared.ID+"/pages/"+sharedPage.ID, "", "", nil), http.StatusNotFound)
+	status(t, reader.request(http.MethodGet, "/api/me", "", "", nil), http.StatusOK)
 	assertList(reader, readerToken)
 	restPage(reader, shared.ID, sharedPage.ID, http.StatusNotFound)
 	assertToolError(callPage(readerToken, sharedPage.ID), "page not found")

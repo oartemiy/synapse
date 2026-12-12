@@ -75,60 +75,6 @@ func (s *Service) Get(ctx context.Context, actor acl.Principal, id string) (Proj
 	return row.Project, nil
 }
 
-// ConfirmLegacyMemberRead preserves the old administrative permission=read
-// request for existing members. A membership already grants reading.
-func (s *Service) ConfirmLegacyMemberRead(ctx context.Context, actor acl.Principal, projectID, userID, permission string) error {
-	if !acl.CanConfirmLegacyProjectRead(actor, userID) {
-		return ErrForbidden
-	}
-	if permission != "read" || strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
-		return ErrInvalid
-	}
-	row, err := s.repository.GetRelationship(ctx, projectID, userID)
-	if err != nil {
-		return err
-	}
-	if !acl.ValidProjectRole(row.Role) {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *Service) UpdateMemberRole(ctx context.Context, actor acl.Principal, projectID, userID string, role acl.ProjectRole) error {
-	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {
-		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.ManageProjectMembers) {
-			return ErrForbidden
-		}
-		if !acl.ValidProjectRole(role) || userID == project.OwnerID {
-			return ErrInvalid
-		}
-		return tx.UpdateMemberRole(ctx, userID, role)
-	})
-	if errors.Is(err, ErrProjectNotFound) {
-		return ErrForbidden
-	}
-	return err
-}
-
-func (s *Service) RevokeMembership(ctx context.Context, actor acl.Principal, projectID, userID string) error {
-	if strings.ContainsRune(projectID, 0) || strings.ContainsRune(userID, 0) {
-		return ErrInvalid
-	}
-	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {
-		if !acl.CanAccessProject(actor, project.OwnerID, "", acl.RevokeProjectMember) {
-			return ErrForbidden
-		}
-		return tx.RevokeAccess(ctx, userID)
-	})
-	if errors.Is(err, ErrProjectNotFound) {
-		if acl.CanRevokeAnyProjectMember(actor) {
-			return nil
-		}
-		return ErrForbidden
-	}
-	return err
-}
-
 // withLockedProjectAccess reads membership after taking the lock used by membership changes.
 func (s *Service) withLockedProjectAccess(ctx context.Context, actor acl.Principal, projectID string, read, write acl.ProjectAction, run func(ProjectTransaction, bool) error) error {
 	err := s.repository.WithLockedProject(ctx, projectID, func(project LockedProject, tx ProjectTransaction) error {

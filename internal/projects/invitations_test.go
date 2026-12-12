@@ -7,10 +7,10 @@ import (
 	"github.com/oartemiy/synapse/internal/acl"
 )
 
-func TestInvitationAccessRejectsUnsupportedPortalRole(t *testing.T) {
-	// A malformed principal must be rejected before reading the repository.
+func TestInvitationAccessRejectsAnonymousActor(t *testing.T) {
+	// An unauthenticated principal must be rejected before reading the repository.
 	service := NewWithRepository(nil)
-	actor := acl.Principal{ID: "00000000000000000000000000000001", Role: "external"}
+	actor := acl.Principal{}
 
 	if _, err := service.ListInvitations(t.Context(), actor); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("list invitations: got %v, want forbidden", err)

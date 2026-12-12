@@ -6,7 +6,6 @@ import (
 
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
 	"github.com/oartemiy/synapse/internal/projects"
 	"github.com/oartemiy/synapse/internal/provider"
 )
@@ -15,11 +14,11 @@ const pageBodyLimit = 512 * 1024
 
 func Register(
 	mux *http.ServeMux, mount func(string, http.Handler),
-	cfg config.Config, ids *identity.Service, memberCreator members.Creator,
+	cfg config.Config, ids *identity.Service,
 	projectService *projects.Service, oidc browserAuthorization,
 ) {
 	p := &handler{
-		cfg: cfg, ids: ids, members: memberCreator, projects: projectService,
+		cfg: cfg, ids: ids, projects: projectService,
 		oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://"), artifactWrites: make(chan struct{}, 4),
 	}
 	handle := func(pattern string, handler http.HandlerFunc) {
@@ -35,7 +34,6 @@ func Register(
 	handle("POST /register", p.registerForm)
 	handle("POST /api/register", p.registerAPI)
 	handle("POST /logout", p.logout)
-	handle("POST /users", p.createUserForm)
 	handle("GET /projects", p.projectsPage)
 	handle("POST /projects", p.createProjectForm)
 	handle("GET /projects/{project}", p.projectPage)
@@ -72,7 +70,6 @@ func Register(
 	handle("POST /projects/{project}/invitations", p.inviteForm)
 	handle("POST /project-invitations/{invitation}/accept", p.acceptInvitationForm)
 	handle("GET /api/me", p.me)
-	handle("POST /api/users", p.createUserAPI)
 	handle("GET /api/projects", p.listProjects)
 	handle("POST /api/projects", p.createProject)
 	handle("GET /api/projects/{project}", p.getProject)

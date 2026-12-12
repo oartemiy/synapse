@@ -1,26 +1,7 @@
 -- name: CreateUser :one
-WITH new_user AS (
 INSERT INTO users(username, password_hash)
-    VALUES ($1, $2)
-  RETURNING
-    id, username
-), assignment AS (
-INSERT INTO user_roles(user_id, role)
-  SELECT
-    id,
-    sqlc.arg(ROLE)
-  FROM
-    new_user
-  RETURNING
-    user_id, role
-)
-SELECT
-  new_user.id,
-  new_user.username,
-  assignment.role
-FROM
-  new_user
-  JOIN assignment ON assignment.user_id = new_user.id;
+  VALUES ($1, $2)
+RETURNING id, username;
 
 -- name: Credentials :one
 SELECT
@@ -36,7 +17,6 @@ SELECT
   users.username
 FROM
   users
-  JOIN user_roles ON user_roles.user_id = users.id
 WHERE
   users.id = $1;
 
@@ -52,12 +32,10 @@ INSERT INTO sessions(id, user_id, expires_at)
 SELECT
   users.id AS user_id,
   users.username,
-  user_roles.role,
   sessions.authenticated_at
 FROM
   sessions
   JOIN users ON users.id = sessions.user_id
-  JOIN user_roles ON user_roles.user_id = users.id
 WHERE
   sessions.id = $1
   AND sessions.expires_at > now();
@@ -181,7 +159,6 @@ WHERE id = $1
 SELECT
   s.user_id,
   u.username,
-  ur.role,
   t.scopes,
   t.client_id,
   t.resource,
@@ -190,7 +167,6 @@ FROM
   oidc_access_tokens t
   JOIN sessions s ON s.id = t.session_id
   JOIN users u ON u.id = s.user_id
-  JOIN user_roles ur ON ur.user_id = s.user_id
 WHERE
   t.id = $1
   AND t.expires_at > now()

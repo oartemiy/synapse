@@ -23,26 +23,13 @@
 <body>
 <main>
 <h1>{{.User.Username}}</h1>
-<dl><dt>Role</dt><dd>{{.User.Role}}</dd><dt>Account ID</dt><dd><code>{{.User.ID}}</code></dd></dl>
+<dl><dt>Account ID</dt><dd><code>{{.User.ID}}</code></dd></dl>
 <p><a href="/projects">Projects</a></p>
 <p><a href="{{.HubURL}}">Open JupyterHub</a></p>
 <form method="post" action="/logout">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <button type="submit">Sign out</button>
 </form>
-{{if .Admin}}
-<section>
-<h2>Create member</h2>
-{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
-{{if .Created}}<p role="status">Member {{.Created}} created.</p>{{end}}
-<form method="post" action="/users">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <p><label>Member username <input name="username" pattern="[a-z][a-z0-9_]{2,31}" required></label></p>
-  <p><label>Member password <input type="password" name="password" autocomplete="new-password" minlength="12" required></label></p>
-  <button type="submit">Create member</button>
-</form>
-</section>
-{{end}}
 </main>
 </body>
 </html>{{end}}
@@ -147,6 +134,7 @@
 <form method="post" action="/projects/{{.Project.ID}}/invitations">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Invitee username <input name="username" pattern="[a-z][a-z0-9_]{2,31}" required></label>
+  <label>Project role <select name="role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select></label>
   <button type="submit">Send invitation</button>
 </form>
 {{end}}

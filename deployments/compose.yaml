@@ -68,6 +68,7 @@ services:
       SYNAPSE_MINIO_SECRET_KEY: "${SYNAPSE_MINIO_SECRET_KEY:?set SYNAPSE_MINIO_SECRET_KEY}"
       SYNAPSE_HUB_URL: http://hub.localhost:8000/hub/home
       SYNAPSE_HUB_LOGOUT_URL: http://hub.localhost:8000/hub/logout
+      # Register OIDC clients here and recreate the portal service to load the configuration.
       SYNAPSE_OIDC_CLIENTS: >-
         [{"id":"jupyterhub","secret_env":"JUPYTERHUB_CLIENT_SECRET","redirect_uris":["http://hub.localhost:8000/hub/oauth_callback"]},
          {"id":"synapse-local-mcp","mcp":true,"redirect_uris":["http://127.0.0.1:8765/callback"]}]

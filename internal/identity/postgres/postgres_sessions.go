@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/database"
 	db "github.com/oartemiy/synapse/internal/database/sqlc"
 	"github.com/oartemiy/synapse/internal/identity"
@@ -35,7 +34,7 @@ func (r *postgresSessions) Find(ctx context.Context, digest string) (identity.Se
 		return identity.Session{}, err
 	}
 	return identity.Session{
-		User: identity.User{ID: database.FormatID(row.UserID), Username: row.Username, Role: acl.Role(row.Role)},
+		User: identity.User{ID: database.FormatID(row.UserID), Username: row.Username},
 		ID:   digest, AuthenticatedAt: row.AuthenticatedAt.Time,
 	}, nil
 }

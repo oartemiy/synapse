@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
-	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/database"
@@ -35,6 +34,15 @@ const (
 )
 
 func testPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	pool := isolatedTestPool(t)
+	if err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
+func isolatedTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("SYNAPSE_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -67,9 +75,6 @@ func testPool(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := database.Migrate(t.Context(), pool); err != nil {
-		t.Fatal(err)
-	}
 	return pool
 }
 
@@ -146,10 +151,6 @@ func TestPortalOIDC(t *testing.T) {
 	cfg := config.Config{Issuer: issuer, HubURL: "https://hub.example.test/hub/home", SessionTTL: time.Hour,
 		Clients: []config.Client{{ID: "public", RedirectURIs: []string{callback}}},
 	}
-	ids := identitypostgres.NewService(pool, cfg.SessionTTL)
-	if _, err := ids.Create(t.Context(), "admin", password, acl.Admin); err != nil {
-		t.Fatal(err)
-	}
 	makeHandler := func() http.Handler {
 		t.Helper()
 		p, err := provider.New(t.Context(), pool, cfg)
@@ -160,30 +161,25 @@ func TestPortalOIDC(t *testing.T) {
 		return app.NewHandler(cfg, identities, projects.NewWithRepository(projectpostgres.NewRepository(pool)), p)
 	}
 	handler := makeHandler()
-	anonymous, admin, member := newBrowser(handler), newBrowser(handler), newBrowser(handler)
+	anonymous, member := newBrowser(handler), newBrowser(handler)
 	creation := `{"username":"member", "password":"` + password + `"}`
 
-	t.Run("ACL and session rotation", func(t *testing.T) {
+	t.Run("registration replaces administrative routes", func(t *testing.T) {
 		status(t, anonymous.request(http.MethodGet, "/api/me", "", "", nil), http.StatusUnauthorized)
-		status(t, anonymous.request(http.MethodPost, "/api/users", "application/json", creation, nil), http.StatusUnauthorized)
-		admin.login(t, "admin")
-		status(t, admin.request(http.MethodPost, "/api/users", "application/json", creation, nil), http.StatusForbidden)
-		status(t, admin.request(http.MethodPost, "/api/users", "application/json", creation,
-			map[string]string{"X-CSRF-Token": admin.cookies["__Host-synapse_browser"].Value}), http.StatusCreated)
-		member.login(t, "member")
-		status(t, member.request(http.MethodPost, "/api/users", "application/json", creation,
-			map[string]string{"X-CSRF-Token": member.cookies["__Host-synapse_browser"].Value}), http.StatusForbidden)
-		form := url.Values{"username": {"form_member"}, "password": {password}}
-		status(t, anonymous.form("/users", form), http.StatusUnauthorized)
-		form.Set("csrf", member.cookies["__Host-synapse_browser"].Value)
-		status(t, member.form("/users", form), http.StatusForbidden)
-		form.Set("csrf", admin.cookies["__Host-synapse_browser"].Value)
-		created := admin.form("/users", form)
-		status(t, created, http.StatusSeeOther)
-		if created.Header().Get("Location") != "/?created=form_member" {
-			t.Fatal("form did not redirect to the creation confirmation")
+		status(t, anonymous.request(http.MethodPost, "/api/users", "application/json", creation, nil), http.StatusNotFound)
+		status(t, anonymous.form("/users", nil), http.StatusNotFound)
+		status(t, member.request(http.MethodGet, "/register", "", "", nil), http.StatusOK)
+		headers := map[string]string{"X-CSRF-Token": member.cookies["__Host-synapse_browser"].Value}
+		registered := member.request(http.MethodPost, "/api/register", "application/json", creation, headers)
+		status(t, registered, http.StatusCreated)
+		if _, present := decode[map[string]any](t, registered)["role"]; present {
+			t.Fatal("registration returns a portal role")
 		}
-		status(t, admin.form("/users", form), http.StatusConflict)
+		member.login(t, "member")
+		status(t, member.request(http.MethodPost, "/api/users", "application/json", creation, headers), http.StatusNotFound)
+		status(t, member.form("/users", url.Values{"csrf": {headers["X-CSRF-Token"]}}), http.StatusNotFound)
+	})
+	t.Run("session rotation", func(t *testing.T) {
 		old := member.cookies["__Host-synapse_session"]
 		member.login(t, "member")
 		if member.cookies[old.Name].Value == old.Value {
@@ -193,7 +189,7 @@ func TestPortalOIDC(t *testing.T) {
 		status(t, anonymous.request(http.MethodGet, "/api/me", "", "", nil), http.StatusUnauthorized)
 	})
 	profile := decode[identity.User](t, member.request(http.MethodGet, "/api/me", "", "", nil))
-	if profile.Username != "member" || profile.Role != acl.Member || profile.ID == "" {
+	if profile.Username != "member" || profile.ID == "" {
 		t.Fatal("member profile missing")
 	}
 
@@ -279,10 +275,11 @@ func TestPortalOIDC(t *testing.T) {
 			t.Fatal(err)
 		}
 		var claims jwt.Claims
+		var rawClaims map[string]any
 		var extra struct {
 			Nonce string `json:"nonce"`
 		}
-		if err := idToken.Claims(keys.Keys[0].Key, &claims, &extra); err != nil {
+		if err := idToken.Claims(keys.Keys[0].Key, &claims, &extra, &rawClaims); err != nil {
 			t.Fatal(err)
 		}
 		if err := claims.Validate(jwt.Expected{Issuer: issuer, AnyAudience: jwt.Audience{"public"}, Subject: profile.ID}); err != nil {
@@ -291,8 +288,16 @@ func TestPortalOIDC(t *testing.T) {
 		if extra.Nonce != params.Get("nonce") {
 			t.Fatal("incorrect nonce")
 		}
-		userinfo := decode[oidc.UserInfo](t, anonymous.request(http.MethodGet, "/userinfo", "", "",
-			map[string]string{"Authorization": "Bearer " + accessToken}))
+		if _, present := rawClaims["role"]; present {
+			t.Fatal("ID token contains a portal role")
+		}
+		response := anonymous.request(http.MethodGet, "/userinfo", "", "",
+			map[string]string{"Authorization": "Bearer " + accessToken})
+		status(t, response, http.StatusOK)
+		if _, present := decode[map[string]any](t, response)["role"]; present {
+			t.Fatal("userinfo contains a portal role")
+		}
+		userinfo := decode[oidc.UserInfo](t, response)
 		if userinfo.Subject != profile.ID || userinfo.PreferredUsername != profile.Username {
 			t.Fatal("userinfo did not identify member")
 		}

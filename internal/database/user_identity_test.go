@@ -184,8 +184,8 @@ func TestSchemaMigrations(t *testing.T) {
 		t.Fatalf("expected downgrade to preserve revoked publications: %v", err)
 	}
 	applied, err = provider.Up(ctx)
-	if err != nil || len(applied) != 1 || applied[0].Source.Version != 7 {
-		t.Fatalf("expected the active publications migration, applied %v: %v", applied, err)
+	if err != nil || len(applied) != 2 || applied[0].Source.Version != 7 || applied[1].Source.Version != 8 {
+		t.Fatalf("expected the active publications and account migrations, applied %v: %v", applied, err)
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM active_publications WHERE id = $1)`, publicationID).Scan(&active); err != nil || active {
 		t.Fatalf("active view exposed a publication revoked before its creation: %v", err)

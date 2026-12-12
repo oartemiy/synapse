@@ -15,7 +15,6 @@ const accessToken = `-- name: AccessToken :one
 SELECT
   s.user_id,
   u.username,
-  ur.role,
   t.scopes,
   t.client_id,
   t.resource,
@@ -24,7 +23,6 @@ FROM
   oidc_access_tokens t
   JOIN sessions s ON s.id = t.session_id
   JOIN users u ON u.id = s.user_id
-  JOIN user_roles ur ON ur.user_id = s.user_id
 WHERE
   t.id = $1
   AND t.expires_at > now()
@@ -34,7 +32,6 @@ WHERE
 type AccessTokenRow struct {
 	UserID    pgtype.UUID
 	Username  string
-	Role      string
 	Scopes    []string
 	ClientID  string
 	Resource  string
@@ -47,7 +44,6 @@ func (q *Queries) AccessToken(ctx context.Context, id string) (AccessTokenRow, e
 	err := row.Scan(
 		&i.UserID,
 		&i.Username,
-		&i.Role,
 		&i.Scopes,
 		&i.ClientID,
 		&i.Resource,
@@ -109,46 +105,25 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) er
 }
 
 const createUser = `-- name: CreateUser :one
-WITH new_user AS (
 INSERT INTO users(username, password_hash)
-    VALUES ($1, $2)
-  RETURNING
-    id, username
-), assignment AS (
-INSERT INTO user_roles(user_id, role)
-  SELECT
-    id,
-    $3
-  FROM
-    new_user
-  RETURNING
-    user_id, role
-)
-SELECT
-  new_user.id,
-  new_user.username,
-  assignment.role
-FROM
-  new_user
-  JOIN assignment ON assignment.user_id = new_user.id
+  VALUES ($1, $2)
+RETURNING id, username
 `
 
 type CreateUserParams struct {
 	Username     string
 	PasswordHash string
-	Role         string
 }
 
 type CreateUserRow struct {
 	ID       pgtype.UUID
 	Username string
-	Role     string
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error) {
-	row := q.db.QueryRow(ctx, createUser, arg.Username, arg.PasswordHash, arg.Role)
+	row := q.db.QueryRow(ctx, createUser, arg.Username, arg.PasswordHash)
 	var i CreateUserRow
-	err := row.Scan(&i.ID, &i.Username, &i.Role)
+	err := row.Scan(&i.ID, &i.Username)
 	return i, err
 }
 
@@ -455,12 +430,10 @@ const session = `-- name: Session :one
 SELECT
   users.id AS user_id,
   users.username,
-  user_roles.role,
   sessions.authenticated_at
 FROM
   sessions
   JOIN users ON users.id = sessions.user_id
-  JOIN user_roles ON user_roles.user_id = users.id
 WHERE
   sessions.id = $1
   AND sessions.expires_at > now()
@@ -469,19 +442,13 @@ WHERE
 type SessionRow struct {
 	UserID          pgtype.UUID
 	Username        string
-	Role            string
 	AuthenticatedAt pgtype.Timestamptz
 }
 
 func (q *Queries) Session(ctx context.Context, id string) (SessionRow, error) {
 	row := q.db.QueryRow(ctx, session, id)
 	var i SessionRow
-	err := row.Scan(
-		&i.UserID,
-		&i.Username,
-		&i.Role,
-		&i.AuthenticatedAt,
-	)
+	err := row.Scan(&i.UserID, &i.Username, &i.AuthenticatedAt)
 	return i, err
 }
 
@@ -507,7 +474,6 @@ SELECT
   users.username
 FROM
   users
-  JOIN user_roles ON user_roles.user_id = users.id
 WHERE
   users.id = $1
 `

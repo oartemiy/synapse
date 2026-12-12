@@ -22,12 +22,9 @@ type loginView struct {
 }
 
 type profileView struct {
-	User    identity.User
-	Admin   bool
-	CSRF    string
-	HubURL  string
-	Error   string
-	Created string
+	User   identity.User
+	CSRF   string
+	HubURL string
 }
 
 type consentView struct {

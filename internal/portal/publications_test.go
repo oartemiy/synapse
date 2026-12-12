@@ -18,10 +18,10 @@ import (
 func TestProjectPublication(t *testing.T) {
 	f := newArtifactFixture(t)
 	ctx := t.Context()
-	owner, ownerBrowser := f.account(t, "publication_owner", acl.Member)
-	editor, editorBrowser := f.account(t, "publication_editor", acl.Member)
-	viewer, viewerBrowser := f.account(t, "publication_viewer", acl.Member)
-	_, admin := f.account(t, "publication_admin", acl.Admin)
+	owner, ownerBrowser := f.account(t, "publication_owner")
+	editor, editorBrowser := f.account(t, "publication_editor")
+	viewer, viewerBrowser := f.account(t, "publication_viewer")
+	_, outsider := f.account(t, "publication_outsider")
 	anonymous := newBrowser(f.handler)
 	project, source := f.project(t, owner, "Published research", map[identity.User]acl.ProjectRole{editor: acl.Editor, viewer: acl.Viewer})
 	privateProject, foreignPage := f.project(t, owner, "Private project title", nil)
@@ -60,13 +60,13 @@ func TestProjectPublication(t *testing.T) {
 	}
 
 	publish(anonymous, http.StatusUnauthorized)
-	publish(admin, http.StatusNotFound)
+	publish(outsider, http.StatusNotFound)
 	publish(editorBrowser, http.StatusForbidden)
 	publish(viewerBrowser, http.StatusForbidden)
 	publish(ownerBrowser, http.StatusBadRequest)
 	status(t, ownerBrowser.request(http.MethodPost, path, "application/json", "{}", nil), http.StatusForbidden)
 	get(anonymous, form, http.StatusUnauthorized)
-	get(admin, form, http.StatusNotFound)
+	get(outsider, form, http.StatusNotFound)
 	get(editorBrowser, form, http.StatusForbidden)
 
 	hidden, err := f.service.CreatePage(ctx, owner.Principal(), project.ID, projects.PageDraft{Title: "Unselected notes", Content: "Internal notes"})

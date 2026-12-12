@@ -40,9 +40,9 @@ func TestProjectPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := app.NewHandler(cfg, ids, service, oidc)
-	signIn := func(name string, role acl.Role) (*browser, identity.User) {
+	signIn := func(name string) (*browser, identity.User) {
 		t.Helper()
-		user, err := ids.Create(ctx, name, password, role)
+		user, err := ids.Register(ctx, name, password)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,10 +50,10 @@ func TestProjectPages(t *testing.T) {
 		b.login(t, name)
 		return b, user
 	}
-	owner, ownerAccount := signIn("page_owner", acl.Member)
-	editor, editorAccount := signIn("page_editor", acl.Member)
-	viewer, viewerAccount := signIn("page_viewer", acl.Member)
-	admin, adminAccount := signIn("page_admin", acl.Admin)
+	owner, ownerAccount := signIn("page_owner")
+	editor, editorAccount := signIn("page_editor")
+	viewer, viewerAccount := signIn("page_viewer")
+	outsider, outsiderAccount := signIn("page_outsider")
 	anonymous := newBrowser(handler)
 	createProject := func(name string) projects.Project {
 		t.Helper()
@@ -97,7 +97,7 @@ func TestProjectPages(t *testing.T) {
 	get(anonymous, collection, http.StatusUnauthorized)
 	get(anonymous, portalProject+"/pages/new", http.StatusUnauthorized)
 	for _, route := range []string{collection, portalProject, portalProject + "/pages/new"} {
-		get(admin, route, http.StatusNotFound)
+		get(outsider, route, http.StatusNotFound)
 	}
 	status(t, anonymous.request(http.MethodPost, collection, "application/json", draft, nil), http.StatusUnauthorized)
 	status(t, owner.request(http.MethodPost, collection, "application/json", draft, nil), http.StatusForbidden)
@@ -110,13 +110,13 @@ func TestProjectPages(t *testing.T) {
 
 	created := write(owner, http.MethodPost, collection, draft, "", http.StatusCreated)
 	first := decode[projects.Page](t, created)
-	if _, err := repo.ListProjectPages(ctx, project.ID, adminAccount.ID); !errors.Is(err, projects.ErrNotFound) {
+	if _, err := repo.ListProjectPages(ctx, project.ID, outsiderAccount.ID); !errors.Is(err, projects.ErrNotFound) {
 		t.Fatalf("repository loaded page summaries for an unrelated account: %v", err)
 	}
 	if _, err := repo.GetPageRelationship(ctx, first.ID, other.ID, ownerAccount.ID); !errors.Is(err, projects.ErrNotFound) {
 		t.Fatalf("repository loaded content under the wrong project: %v", err)
 	}
-	if _, err := repo.GetPageRelationship(ctx, first.ID, "", adminAccount.ID); !errors.Is(err, projects.ErrNotFound) {
+	if _, err := repo.GetPageRelationship(ctx, first.ID, "", outsiderAccount.ID); !errors.Is(err, projects.ErrNotFound) {
 		t.Fatalf("repository loaded content for an unrelated account: %v", err)
 	}
 	detail := collection + "/" + first.ID

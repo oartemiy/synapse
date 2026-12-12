@@ -1,0 +1,188 @@
+package portal_test
+
+import (
+	"net/http"
+	"net/url"
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	"github.com/zitadel/oidc/v3/pkg/oidc"
+
+	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/database"
+	"github.com/oartemiy/synapse/internal/identity"
+	"github.com/oartemiy/synapse/internal/projects"
+)
+
+func TestAccountMigration(t *testing.T) {
+	ctx := t.Context()
+	pool := isolatedTestPool(t)
+	legacyDB := stdlib.OpenDB(*pool.Config().ConnConfig)
+	t.Cleanup(func() { _ = legacyDB.Close() })
+	legacyMigrations, err := goose.NewProvider(goose.DialectPostgres, legacyDB, os.DirFS("../database/migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyMigrations.UpTo(ctx, 7); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	before := artifactFixtureForPool(t, pool, root)
+	formerAdmin, adminBrowser := before.account(t, "legacy_admin")
+	formerMember, memberBrowser := before.account(t, "legacy_member")
+	if _, err := pool.Exec(ctx, "INSERT INTO user_roles (user_id, role) VALUES ($1, 'admin'), ($2, 'member')",
+		database.ParseID(formerAdmin.ID), database.ParseID(formerMember.ID)); err != nil {
+		t.Fatal(err)
+	}
+
+	project, projectPage := before.project(t, formerMember, "Existing project", map[identity.User]acl.ProjectRole{formerAdmin: acl.Editor})
+	other, _ := before.project(t, formerAdmin, "Admin's own project", nil)
+	pending, err := before.service.Invite(ctx, formerAdmin.Principal(), other.ID, formerMember.Username, acl.Viewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before.connect(t, project.ID, "local", "hot", true)
+	projectAPI := "/api/projects/" + project.ID
+	pageAPI := projectAPI + "/pages/" + projectPage.ID
+	const payload = "existing file content"
+	uploaded := uploadRequest(t, adminBrowser, projectAPI+"/artifacts", identity.RandomToken()[:32], "data.txt", payload, "", false)
+	status(t, uploaded, http.StatusCreated)
+	artifact := decode[versionResponse](t, uploaded)
+	status(t, adminBrowser.request(http.MethodPut, pageAPI+"/attachments/"+artifact.ID, "", "", pageWriteHeaders(adminBrowser, "")), http.StatusNoContent)
+
+	publication, err := before.service.PublishProject(ctx, formerMember.Principal(), project.ID, []projects.PublicationSelection{{
+		PageID: projectPage.ID, Revision: projectPage.Revision, VersionIDs: []string{artifact.VersionID},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks := adminBrowser.request(http.MethodGet, "/keys", "", "", nil)
+	status(t, jwks, http.StatusOK)
+	adminToken := issueAccountToken(t, adminBrowser)
+	memberToken := issueAccountToken(t, memberBrowser)
+	assertSubject := func(b *browser, token string, account identity.User) {
+		t.Helper()
+		response := b.request(http.MethodGet, "/userinfo", "", "", map[string]string{"Authorization": "Bearer " + token})
+		status(t, response, http.StatusOK)
+		info := decode[oidc.UserInfo](t, response)
+		if info.Subject != account.ID || info.PreferredUsername != account.Username {
+			t.Fatalf("unexpected userinfo for %s", account.Username)
+		}
+	}
+	assertSubject(adminBrowser, adminToken, formerAdmin)
+	assertSubject(memberBrowser, memberToken, formerMember)
+
+	// Compare every persisted row, including password hashes and key material,
+	// without printing their values if the migration changes anything.
+	tables := []string{"users", "sessions", "oidc_keys", "oidc_requests", "oidc_access_tokens", "projects",
+		"project_memberships", "project_invitations", "pages", "project_storage_connections", "artifacts", "artifact_versions", "page_artifacts",
+		"project_publications", "publication_pages", "publication_files"}
+	digest := func(pool *pgxpool.Pool, table string) string {
+		t.Helper()
+		query := "SELECT md5(COALESCE(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r))::text, '[]')) FROM " + pgx.Identifier{table}.Sanitize() + " r"
+		var result string
+		if err := pool.QueryRow(ctx, query).Scan(&result); err != nil {
+			t.Fatalf("snapshot %s: %v", table, err)
+		}
+		return result
+	}
+	snapshots := make(map[string]string, len(tables))
+	for _, table := range tables {
+		snapshots[table] = digest(pool, table)
+	}
+
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := pool.Config()
+	pool.Close()
+	restarted, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	if err := database.Migrate(ctx, restarted); err != nil {
+		t.Fatal(err)
+	}
+	var rolesRemoved bool
+	if err := restarted.QueryRow(ctx, "SELECT to_regclass('user_roles') IS NULL").Scan(&rolesRemoved); err != nil || !rolesRemoved {
+		t.Fatalf("user_roles must be dropped: %v", err)
+	}
+	for _, table := range tables {
+		if digest(restarted, table) != snapshots[table] {
+			t.Errorf("migration changed data in %s", table)
+		}
+	}
+
+	after := artifactFixtureForPool(t, restarted, root)
+	adminBrowser.handler, memberBrowser.handler = after.handler, after.handler
+	response := adminBrowser.request(http.MethodGet, "/keys", "", "", nil)
+	status(t, response, http.StatusOK)
+	if response.Body.String() != jwks.Body.String() {
+		t.Fatal("JWKS changed after migration and restart")
+	}
+	assertSubject(adminBrowser, adminToken, formerAdmin)
+	assertSubject(memberBrowser, memberToken, formerMember)
+
+	for _, account := range []identity.User{formerAdmin, formerMember} {
+		b := newBrowser(after.handler)
+		b.login(t, account.Username)
+		response := b.request(http.MethodGet, "/api/me", "", "", nil)
+		status(t, response, http.StatusOK)
+		if got := decode[identity.User](t, response); got != account {
+			t.Fatalf("account changed for %s", account.Username)
+		}
+		assertSubject(b, issueAccountToken(t, b), account)
+	}
+
+	status(t, adminBrowser.request(http.MethodGet, "/api/projects/"+other.ID, "", "", nil), http.StatusOK)
+	status(t, memberBrowser.request(http.MethodGet, "/api/projects/"+other.ID, "", "", nil), http.StatusNotFound)
+	offered := memberBrowser.request(http.MethodGet, "/api/project-invitations", "", "", nil)
+	status(t, offered, http.StatusOK)
+	if invitations := decode[[]projects.Invitation](t, offered); len(invitations) != 1 || invitations[0] != pending {
+		t.Fatal("pending invitation changed")
+	}
+	response = adminBrowser.request(http.MethodGet, artifact.DownloadURL, "", "", nil)
+	status(t, response, http.StatusOK)
+	if response.Body.String() != payload {
+		t.Fatal("file content changed after restart")
+	}
+	status(t, adminBrowser.request(http.MethodGet, artifact.VersionDownloadURL, "", "", nil), http.StatusOK)
+	status(t, newBrowser(after.handler).request(http.MethodGet, "/publications/"+publication.ID, "", "", nil), http.StatusOK)
+	response = adminBrowser.request(http.MethodGet, pageAPI, "", "", nil)
+	status(t, response, http.StatusOK)
+	status(t, adminBrowser.request(http.MethodPut, pageAPI, "application/json", `{"title":"Edited after migration","content":"Notes"}`,
+		pageWriteHeaders(adminBrowser, response.Header().Get("ETag"))), http.StatusNoContent)
+	status(t, adminBrowser.request(http.MethodDelete, projectAPI+"/members/"+formerAdmin.ID, "", "",
+		pageWriteHeaders(adminBrowser, "")), http.StatusForbidden)
+}
+
+func issueAccountToken(t *testing.T, b *browser) string {
+	t.Helper()
+	verifier := identity.RandomToken()
+	params := url.Values{
+		"client_id": {"public"}, "redirect_uri": {callback}, "response_type": {"code"}, "scope": {"openid profile"},
+		"code_challenge_method": {"S256"}, "code_challenge": {oidc.NewSHACodeChallenge(verifier)},
+	}
+	start := b.request(http.MethodGet, "/authorize?"+params.Encode(), "", "", nil)
+	status(t, start, http.StatusFound)
+	approved := b.request(http.MethodGet, start.Header().Get("Location"), "", "", nil)
+	status(t, approved, http.StatusSeeOther)
+	redirected := b.request(http.MethodGet, approved.Header().Get("Location"), "", "", nil)
+	status(t, redirected, http.StatusFound)
+	target, err := url.Parse(redirected.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchange := b.form("/oauth/token", url.Values{
+		"client_id": {"public"}, "redirect_uri": {callback}, "grant_type": {"authorization_code"},
+		"code": {target.Query().Get("code")}, "code_verifier": {verifier},
+	})
+	status(t, exchange, http.StatusOK)
+	return decode[oidc.AccessTokenResponse](t, exchange).AccessToken
+}

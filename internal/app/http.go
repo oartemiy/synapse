@@ -7,7 +7,6 @@ import (
 
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
-	"github.com/oartemiy/synapse/internal/members"
 	"github.com/oartemiy/synapse/internal/portal"
 	"github.com/oartemiy/synapse/internal/projectmcp"
 	"github.com/oartemiy/synapse/internal/projects"
@@ -21,7 +20,7 @@ func NewHandler(cfg config.Config, accounts *identity.Service, projectService *p
 	mount := func(pattern string, handler http.Handler) {
 		mux.Handle(pattern, http.MaxBytesHandler(handler, defaultBodyLimit))
 	}
-	portal.Register(mux, mount, cfg, accounts, members.NewCreator(accounts), projectService, oidc)
+	portal.Register(mux, mount, cfg, accounts, projectService, oidc)
 	oidc.Register(mount)
 	projectmcp.Register(mount, cfg, projectService, mcpTokenVerifier(oidc), http.HandlerFunc(oidc.Discover))
 	return applyHTTPPolicy(cfg, mux)

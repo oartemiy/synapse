@@ -9,8 +9,6 @@ const resource = issuer + '/mcp';
 const redirect = 'http://127.0.0.1:8765/callback';
 const clientID = 'synapse-local-mcp';
 const protocolVersion = '2025-11-25';
-const admin = process.env.SYNAPSE_DEMO_ADMIN || 'admin';
-const adminPassword = process.env.SYNAPSE_DEMO_ADMIN_PASSWORD;
 const suffix = randomBytes(5).toString('hex');
 const memberPassword = randomBytes(20).toString('hex');
 
@@ -108,7 +106,6 @@ async function assertProjects(page, token, expectedIDs) {
 }
 
 async function run() {
-  assert.ok(adminPassword, 'set SYNAPSE_DEMO_ADMIN_PASSWORD using a silent prompt');
   const callback = createServer((req, reply) => {
     const path = new URL(req.url, redirect).pathname;
     reply.writeHead(path === '/callback' ? 200 : 404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
@@ -163,9 +160,8 @@ async function run() {
       await assertProjects(readerPage, readerToken, [shared.id]);
       console.log('OK browser OAuth and independent MCP client returned the same projects as REST for both users');
 
-      const adminPage = await browser.newPage();
-      await login(adminPage, issuer, admin, adminPassword);
-      await rest(adminPage, 'DELETE', membership, 204);
+      await rest(ownerPage, 'PUT', membership, 204, { role: 'editor' });
+      await rest(ownerPage, 'DELETE', membership, 204);
       await assertProjects(readerPage, readerToken, []);
       await assertProjects(ownerPage, ownerToken, [shared.id, privateProject.id]);
       console.log('OK membership revocation took effect with the same MCP token and preserved owner access');
