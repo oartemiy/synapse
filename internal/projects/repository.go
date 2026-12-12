@@ -53,6 +53,12 @@ type LockedProject struct {
 }
 
 type Repository interface {
+	ListPublicationOptions(ctx context.Context, projectID string) ([]PublicationOption, error)
+	ListPublications(ctx context.Context, beforeID string, limit int32) ([]Publication, error)
+	ListProjectPublications(ctx context.Context, projectID, beforeID string, limit int32) ([]ManagedPublication, error)
+	GetPublication(ctx context.Context, publicationID string) (PublicationSnapshot, error)
+	GetPublishedFile(ctx context.Context, publicationID, pageID, versionID string) (PublishedFileLocation, error)
+
 	StorageConnections(ctx context.Context, projectID, userID string) (ProjectRelationship, []StorageConnection, error)
 	ListArtifactRecords(ctx context.Context, projectID, pageID, userID string, before Cursor, limit int32) (ProjectRelationship, []ArtifactItem, error)
 	ArtifactRelationship(ctx context.Context, projectID, artifactID, versionID, userID string) (ArtifactRelationship, error)
@@ -77,6 +83,9 @@ type Repository interface {
 
 // ProjectTransaction operates on the project locked by WithLockedProject.
 type ProjectTransaction interface {
+	CreatePublication(ctx context.Context, publisherID string, pages []PublicationSelection) (Publication, error)
+	RevokePublication(ctx context.Context, publicationID string) error
+
 	FindUpload(ctx context.Context, userID, key string) (ArtifactRecord, error)
 	SelectStorage(ctx context.Context, storageID string) (StorageConnection, error)
 	PublishArtifactVersion(ctx context.Context, draft ArtifactVersionDraft) (Artifact, error)

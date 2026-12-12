@@ -48,7 +48,9 @@ func (p *handler) projectPage(w http.ResponseWriter, r *http.Request) {
 	page(w, http.StatusOK, "project", projectView{
 		CSRF: p.browser(w, r), Project: listing.Project, Pages: listing.Pages,
 		CanEdit: listing.CanEdit, Invited: r.URL.Query().Get("invited") == "1",
-		CanInvite: acl.CanAccessProject(actor, listing.OwnerID, "", acl.ManageProjectMembers),
+		CanInvite:            acl.CanAccessProject(actor, listing.OwnerID, "", acl.ManageProjectMembers),
+		CanPublish:           acl.CanAccessProject(actor, listing.OwnerID, "", acl.PublishProject),
+		CanRevokePublication: acl.CanAccessProject(actor, listing.OwnerID, "", acl.RevokePublication),
 	})
 }
 

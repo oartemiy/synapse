@@ -186,7 +186,7 @@ func (s *Service) OpenArtifactVersion(ctx context.Context, actor acl.Principal, 
 	if err != nil {
 		return Artifact{}, nil, err
 	}
-	content, err := s.openArtifactContent(ctx, record)
+	content, err := s.openArtifactContent(ctx, record.BackendKey, record.ObjectKey, record.SizeBytes)
 	if err != nil {
 		return Artifact{}, nil, err
 	}
@@ -204,16 +204,16 @@ func (s *Service) artifactAccess(ctx context.Context, actor acl.Principal, proje
 	return record, nil
 }
 
-func (s *Service) openArtifactContent(ctx context.Context, record ArtifactRelationship) (io.ReadCloser, error) {
-	store := s.storage[record.BackendKey]
+func (s *Service) openArtifactContent(ctx context.Context, backendKey, objectKey string, expectedSize int64) (io.ReadCloser, error) {
+	store := s.storage[backendKey]
 	if store == nil {
 		return nil, ErrStorageOffline
 	}
-	content, size, err := store.Open(ctx, record.ObjectKey)
+	content, size, err := store.Open(ctx, objectKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStorageOffline, err)
 	}
-	if size != record.SizeBytes {
+	if size != expectedSize {
 		_ = content.Close()
 		return nil, ErrStorageOffline
 	}

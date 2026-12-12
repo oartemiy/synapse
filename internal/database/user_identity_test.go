@@ -133,7 +133,7 @@ func TestSchemaMigrations(t *testing.T) {
 	SELECT project_id, $1, id FROM artifact RETURNING artifact_id::text`, pageID).Scan(&artifactID); err != nil {
 		t.Fatal(err)
 	}
-	applied, err = provider.Up(ctx)
+	applied, err = provider.UpTo(ctx, 4)
 	if err != nil || len(applied) != 1 || applied[0].Source.Version != 4 {
 		t.Fatalf("expected the artifact versions migration, applied %v: %v", applied, err)
 	}
@@ -149,6 +149,49 @@ func TestSchemaMigrations(t *testing.T) {
 	if versionID != artifactID || version != 1 || objectKey != "existing/object" || size != 10 ||
 		digest != strings.Repeat("aa", 32) || fingerprint != strings.Repeat("bb", 32) {
 		t.Fatal("version migration did not preserve the original attachment and upload metadata")
+	}
+
+	applied, err = provider.UpTo(ctx, 5)
+	if err != nil || len(applied) != 1 || applied[0].Source.Version != 5 {
+		t.Fatalf("expected the publications migration, applied %v: %v", applied, err)
+	}
+	var existing bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM page_artifacts a JOIN artifact_versions v USING (project_id, artifact_id)
+		WHERE a.page_id = $1 AND v.id = $2
+	)`, pageID, versionID).Scan(&existing); err != nil || !existing {
+		t.Fatalf("publications migration did not preserve the existing version and attachment: %v", err)
+	}
+
+	var publicationID string
+	if err := conn.QueryRowContext(ctx, `INSERT INTO project_publications (project_id, title, published_by)
+		SELECT p.id, p.name, p.owner_id FROM projects p JOIN pages ON pages.project_id = p.id WHERE pages.id = $1
+		RETURNING id::text`, pageID).Scan(&publicationID); err != nil {
+		t.Fatal(err)
+	}
+	applied, err = provider.UpTo(ctx, 6)
+	if err != nil || len(applied) != 1 || applied[0].Source.Version != 6 {
+		t.Fatalf("expected the publication revocation migration, applied %v: %v", applied, err)
+	}
+	var active bool
+	if err := conn.QueryRowContext(ctx, `SELECT revoked_at IS NULL FROM project_publications WHERE id = $1`, publicationID).Scan(&active); err != nil || !active {
+		t.Fatalf("revocation migration did not preserve an existing active publication: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "UPDATE project_publications SET revoked_at = now() WHERE id = $1", publicationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 5); err == nil || !strings.Contains(err.Error(), "cannot downgrade with revoked publications") {
+		t.Fatalf("expected downgrade to preserve revoked publications: %v", err)
+	}
+	applied, err = provider.Up(ctx)
+	if err != nil || len(applied) != 1 || applied[0].Source.Version != 7 {
+		t.Fatalf("expected the active publications migration, applied %v: %v", applied, err)
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM active_publications WHERE id = $1)`, publicationID).Scan(&active); err != nil || active {
+		t.Fatalf("active view exposed a publication revoked before its creation: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "DELETE FROM project_publications WHERE id = $1", publicationID); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := provider.DownTo(ctx, 0); err != nil {

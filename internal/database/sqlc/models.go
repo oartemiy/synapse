@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ActivePublication struct {
+	ID          pgtype.UUID
+	ProjectID   pgtype.UUID
+	Title       string
+	PublishedAt pgtype.Timestamptz
+}
+
 type Artifact struct {
 	ID        pgtype.UUID
 	ProjectID pgtype.UUID
@@ -92,6 +99,15 @@ type ProjectMembership struct {
 	Role      string
 }
 
+type ProjectPublication struct {
+	ID          pgtype.UUID
+	ProjectID   pgtype.UUID
+	Title       string
+	PublishedBy pgtype.UUID
+	PublishedAt pgtype.Timestamptz
+	RevokedAt   pgtype.Timestamptz
+}
+
 type ProjectStorageConnection struct {
 	ID         pgtype.UUID
 	ProjectID  pgtype.UUID
@@ -99,6 +115,23 @@ type ProjectStorageConnection struct {
 	Label      string
 	Class      string
 	IsDefault  bool
+}
+
+type PublicationFile struct {
+	ProjectID     pgtype.UUID
+	PublicationID pgtype.UUID
+	PageID        pgtype.UUID
+	VersionID     pgtype.UUID
+}
+
+type PublicationPage struct {
+	ID             pgtype.UUID
+	ProjectID      pgtype.UUID
+	PublicationID  pgtype.UUID
+	SourcePageID   pgtype.UUID
+	SourceRevision int64
+	Title          string
+	Content        string
 }
 
 type Session struct {

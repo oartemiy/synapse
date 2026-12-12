@@ -31,7 +31,7 @@ func (s *Service) MoveArtifact(ctx context.Context, actor acl.Principal, project
 	if err != nil {
 		return Artifact{}, err
 	}
-	content, err := s.openArtifactContent(ctx, record)
+	content, err := s.openArtifactContent(ctx, record.BackendKey, record.ObjectKey, record.SizeBytes)
 	if err != nil {
 		return Artifact{}, err
 	}

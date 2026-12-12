@@ -52,12 +52,14 @@ type projectsView struct {
 }
 
 type projectView struct {
-	CSRF      string
-	Project   projects.Project
-	Pages     []projects.PageSummary
-	CanEdit   bool
-	CanInvite bool
-	Invited   bool
+	CSRF                 string
+	Project              projects.Project
+	Pages                []projects.PageSummary
+	CanEdit              bool
+	CanInvite            bool
+	CanPublish           bool
+	CanRevokePublication bool
+	Invited              bool
 }
 
 func page(w http.ResponseWriter, status int, name string, data any) {

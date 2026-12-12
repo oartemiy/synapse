@@ -97,20 +97,24 @@ func (p *handler) downloadArtifact(w http.ResponseWriter, r *http.Request) {
 		artifactError(w, r, err)
 		return
 	}
+	writeArtifactDownload(w, r, artifact.Filename, artifact.SizeBytes, artifact.ID, content)
+}
+
+func writeArtifactDownload(w http.ResponseWriter, r *http.Request, filename string, size int64, fileID string, content io.ReadCloser) {
 	defer func() { _ = content.Close() }()
-	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": artifact.Filename})
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
 	if strings.Contains(disposition, "; filename*=") {
 		disposition = strings.Replace(disposition, "attachment;", `attachment; filename="download";`, 1)
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.FormatInt(artifact.SizeBytes, 10))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.Header().Set("Content-Disposition", disposition)
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
 	}
-	if _, err := io.CopyN(w, content, artifact.SizeBytes); err != nil {
-		slog.WarnContext(r.Context(), "artifact download interrupted", "artifact_id", artifact.ID)
+	if _, err := io.CopyN(w, content, size); err != nil {
+		slog.WarnContext(r.Context(), "artifact download interrupted", "file_id", fileID)
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -125,7 +129,8 @@ func artifactError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, projects.ErrStorageSelection), errors.Is(err, projects.ErrUploadConflict), errors.Is(err, projects.ErrMoveConflict):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, projects.ErrStorageOffline):
-		slog.WarnContext(r.Context(), "artifact storage unavailable", "project_id", r.PathValue("project"), "artifact_id", r.PathValue("artifact"))
+		slog.WarnContext(r.Context(), "artifact storage unavailable", "project_id", r.PathValue("project"),
+			"artifact_id", r.PathValue("artifact"), "publication_id", r.PathValue("publication"), "version_id", r.PathValue("version"))
 		http.Error(w, projects.ErrStorageOffline.Error(), http.StatusServiceUnavailable)
 	default:
 		projectError(w, err)
