@@ -4,7 +4,7 @@ const { createServer, request } = require('node:http');
 const { chromium } = require('playwright');
 const { register, login } = require('./browser-auth.cjs');
 
-const issuer = 'http://portal.localhost:8080';
+const issuer = process.env.SYNAPSE_TEST_PORTAL_URL || 'http://portal.localhost:8080';
 const resource = issuer + '/mcp';
 const redirect = 'http://127.0.0.1:8765/callback';
 const clientID = 'synapse-local-mcp';
@@ -57,7 +57,7 @@ async function authorize(page, username, discovery) {
   const authorization = new URL(discovery.authorization_endpoint);
   authorization.search = new URLSearchParams({
     client_id: clientID, response_type: 'code', redirect_uri: redirect,
-    resource, scope: 'projects:read', state, code_challenge_method: 'S256',
+    resource, scope: 'projects:read pages:read', state, code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
   });
   await page.goto(authorization.href);
@@ -139,6 +139,10 @@ async function run() {
 
       const shared = await rest(ownerPage, 'POST', '/api/projects', 201, { name: 'Shared ' + suffix });
       const privateProject = await rest(ownerPage, 'POST', '/api/projects', 201, { name: 'Private ' + suffix });
+      const pagesPath = '/api/projects/' + shared.id + '/pages';
+      const results = await rest(ownerPage, 'POST', pagesPath, 201, { title: 'Результаты', content: 'Собранные измерения.' });
+      const markdown = '## Эксперимент\n\n[Результаты](/projects/' + shared.id + '/pages/' + results.id + ')';
+      const methodology = await rest(ownerPage, 'POST', pagesPath, 201, { title: 'Методика', content: markdown });
       const membership = '/api/projects/' + shared.id + '/members/' + reader.id;
       const invitation = await rest(ownerPage, 'POST', '/api/projects/' + shared.id + '/invitations',
         201, { username: readerName });
@@ -159,6 +163,13 @@ async function run() {
       await rest(readerPage, 'POST', '/api/project-invitations/' + invitation.id + '/accept', 204);
       await assertProjects(readerPage, readerToken, [shared.id]);
       console.log('OK browser OAuth and independent MCP client returned the same projects as REST for both users');
+      const restPage = await rest(readerPage, 'GET', pagesPath + '/' + methodology.id, 200);
+      const mcpPage = await rpc(readerToken, 'tools/call', {
+        name: 'get_page', arguments: { page_id: methodology.id },
+      });
+      assert.equal(restPage.content, markdown);
+      assert.deepEqual(mcpPage.structuredContent, restPage);
+      console.log('OK REST and MCP returned the same original Markdown including the stable page link');
 
       await rest(ownerPage, 'PUT', membership, 204, { role: 'editor' });
       await rest(ownerPage, 'DELETE', membership, 204);

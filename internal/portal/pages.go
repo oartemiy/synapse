@@ -13,7 +13,17 @@ import (
 //go:embed pages.html
 var pages string
 
-var views = template.Must(template.New("portal").Parse(pages))
+//go:embed page-links.js
+var pageLinkScript []byte
+
+var views = template.Must(template.New("portal").Funcs(template.FuncMap{
+	"pagePath": projectPagePath,
+}).Parse(pages))
+
+func servePageLinkScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	_, _ = w.Write(pageLinkScript)
+}
 
 type loginView struct {
 	CSRF      string

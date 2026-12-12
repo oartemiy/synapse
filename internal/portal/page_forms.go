@@ -2,12 +2,21 @@ package portal
 
 import (
 	"errors"
+	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
+	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/projects"
 )
+
+type pageDetail struct {
+	projects.PageAccess
+	pageAttachments
+	RenderedContent template.HTML
+}
 
 type pageFormView struct {
 	ProjectID string
@@ -17,6 +26,7 @@ type pageFormView struct {
 	Draft     projects.PageDraft
 	Error     string
 	Current   *projects.Page
+	LinkPages []projects.PageSummary
 }
 
 func (p *handler) readPage(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +44,12 @@ func (p *handler) readPage(w http.ResponseWriter, r *http.Request) {
 		artifactError(w, r, err)
 		return
 	}
-	page(w, http.StatusOK, "projectPage", pageDetail{PageAccess: result, pageAttachments: attachments})
+	rendered, err := renderPageMarkdown(result.Content)
+	if err != nil {
+		http.Error(w, "Could not render page", http.StatusInternalServerError)
+		return
+	}
+	page(w, http.StatusOK, "projectPage", pageDetail{PageAccess: result, pageAttachments: attachments, RenderedContent: rendered})
 }
 
 func (p *handler) newPage(w http.ResponseWriter, r *http.Request) {
@@ -42,12 +57,9 @@ func (p *handler) newPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	project, err := p.projects.PageCreationProject(r.Context(), session.Principal(), r.PathValue("project"))
-	if err != nil {
-		projectError(w, err)
-		return
-	}
-	page(w, http.StatusOK, "projectPageForm", pageFormView{ProjectID: project.ID, CSRF: p.browser(w, r)})
+	p.renderPageForm(w, r, session.Principal(), http.StatusOK, pageFormView{
+		ProjectID: r.PathValue("project"),
+	})
 }
 
 func (p *handler) editPage(w http.ResponseWriter, r *http.Request) {
@@ -60,8 +72,8 @@ func (p *handler) editPage(w http.ResponseWriter, r *http.Request) {
 		projectError(w, err)
 		return
 	}
-	page(w, http.StatusOK, "projectPageForm", pageFormView{
-		ProjectID: current.ProjectID, PageID: current.ID, Revision: current.Revision, CSRF: p.browser(w, r),
+	p.renderPageForm(w, r, session.Principal(), http.StatusOK, pageFormView{
+		ProjectID: current.ProjectID, PageID: current.ID, Revision: current.Revision,
 		Draft: projects.PageDraft{Title: current.Title, Content: current.Content},
 	})
 }
@@ -78,7 +90,7 @@ func (p *handler) createPageForm(w http.ResponseWriter, r *http.Request) {
 	created, err := p.projects.CreatePage(r.Context(), session.Principal(), form.ProjectID, form.Draft)
 	if errors.Is(err, projects.ErrInvalidPage) {
 		form.Error = err.Error()
-		page(w, http.StatusBadRequest, "projectPageForm", form)
+		p.renderPageForm(w, r, session.Principal(), http.StatusBadRequest, form)
 		return
 	}
 	if err != nil {
@@ -103,7 +115,7 @@ func (p *handler) updatePageForm(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, projects.ErrInvalidPage):
 		form.Error = err.Error()
-		page(w, http.StatusBadRequest, "projectPageForm", form)
+		p.renderPageForm(w, r, actor, http.StatusBadRequest, form)
 	case errors.Is(err, projects.ErrPageConflict):
 		current, err := p.projects.GetPageForEdit(r.Context(), actor, form.PageID, form.ProjectID)
 		if err != nil {
@@ -117,6 +129,24 @@ func (p *handler) updatePageForm(w http.ResponseWriter, r *http.Request) {
 	default:
 		redirectToPage(w, r, form.ProjectID, form.PageID)
 	}
+}
+
+func (p *handler) renderPageForm(w http.ResponseWriter, r *http.Request, actor acl.Principal, status int, form pageFormView) {
+	list, err := p.projects.ListPages(r.Context(), actor, form.ProjectID)
+	if err != nil {
+		projectError(w, err)
+		return
+	}
+	if !list.CanEdit {
+		projectError(w, projects.ErrForbidden)
+		return
+	}
+	form.ProjectID = list.ID
+	if form.CSRF == "" {
+		form.CSRF = p.browser(w, r)
+	}
+	form.LinkPages = slices.DeleteFunc(list.Pages, func(choice projects.PageSummary) bool { return choice.ID == form.PageID })
+	page(w, status, "projectPageForm", form)
 }
 
 func (p *handler) readPageForm(w http.ResponseWriter, r *http.Request) (pageFormView, bool) {
@@ -147,5 +177,9 @@ func (p *handler) readPageForm(w http.ResponseWriter, r *http.Request) (pageForm
 }
 
 func redirectToPage(w http.ResponseWriter, r *http.Request, projectID, pageID string) {
-	http.Redirect(w, r, "/projects/"+url.PathEscape(projectID)+"/pages/"+url.PathEscape(pageID), http.StatusSeeOther)
+	http.Redirect(w, r, projectPagePath(projectID, pageID), http.StatusSeeOther) //nolint:gosec // projectPagePath starts at /projects/ and escapes both IDs.
+}
+
+func projectPagePath(projectID, pageID string) string {
+	return "/projects/" + url.PathEscape(projectID) + "/pages/" + url.PathEscape(pageID)
 }

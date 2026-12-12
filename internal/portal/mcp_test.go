@@ -378,16 +378,21 @@ func TestMCPProjects(t *testing.T) {
 		}
 	}
 	ownerPage := restPage(owner, shared.ID, sharedPage.ID, http.StatusOK)
+	const markdown = "## Results\n\n[GitLab](https://gitlab.com/gitlab-org/gitlab) and **lab notes**."
+	update, err := json.Marshal(map[string]string{"title": "Updated notes", "content": markdown})
+	if err != nil {
+		t.Fatal(err)
+	}
 	status(t, owner.request(http.MethodPut, pagePath(shared.ID, sharedPage.ID), "application/json",
-		`{"title":"Updated notes","content":"Text saved through REST"}`,
+		string(update),
 		pageWriteHeaders(owner, ownerPage.Header().Get("ETag"))), http.StatusNoContent)
 	sharedPage = decode[projects.Page](t, restPage(reader, shared.ID, sharedPage.ID, http.StatusOK))
 	updatedMCP := callPage(pagesOnly, sharedPage.ID)
 	status(t, updatedMCP, http.StatusOK)
 	updated := decode[pageResponse](t, updatedMCP)
 	if updated.Result.Structured == nil || *updated.Result.Structured != sharedPage ||
-		sharedPage.Title != "Updated notes" || sharedPage.Content != "Text saved through REST" {
-		t.Fatal("MCP did not read the saved revision")
+		sharedPage.Title != "Updated notes" || sharedPage.Content != markdown {
+		t.Fatal("REST and MCP did not return the saved Markdown source")
 	}
 	restPage(reader, private.ID, privatePage.ID, http.StatusNotFound)
 	restPage(reader, shared.ID, privatePage.ID, http.StatusNotFound)

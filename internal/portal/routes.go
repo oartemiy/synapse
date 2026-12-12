@@ -10,7 +10,22 @@ import (
 	"github.com/oartemiy/synapse/internal/provider"
 )
 
-const pageBodyLimit = 512 * 1024
+const (
+	pageBodyLimit      = 512 * 1024
+	createPageForm     = "POST /projects/{project}/pages"
+	updatePageForm     = "POST /projects/{project}/pages/{page}/edit"
+	newPageForm        = "GET /projects/{project}/pages/new"
+	editPageForm       = "GET /projects/{project}/pages/{page}/edit"
+	PageLinkScriptPath = "/assets/page-links.js"
+)
+
+func IsPageFormRoute(pattern string) bool {
+	switch pattern {
+	case newPageForm, editPageForm, createPageForm, updatePageForm:
+		return true
+	}
+	return false
+}
 
 func Register(
 	mux *http.ServeMux, mount func(string, http.Handler),
@@ -46,9 +61,10 @@ func Register(
 	handle("GET /publications", p.publicationCatalog)
 	handle("GET /publications/{publication}", p.readPublication)
 	mux.Handle("GET /publications/{publication}/pages/{page}/files/{version}/download", artifactTransfer(p.downloadPublishedFile, 0))
-	handle("GET /projects/{project}/pages/new", p.newPage)
+	handle(newPageForm, p.newPage)
 	handle("GET /projects/{project}/pages/{page}", p.readPage)
-	handle("GET /projects/{project}/pages/{page}/edit", p.editPage)
+	handle(editPageForm, p.editPage)
+	handle("GET "+PageLinkScriptPath, servePageLinkScript)
 	handle("GET /projects/{project}/artifacts", p.artifactsPage)
 	mux.Handle("POST /projects/{project}/artifacts", artifactTransfer(p.uploadArtifactForm, uploadBodyLimit))
 	handle("POST /projects/{project}/pages/{page}/attachments", p.attachArtifactForm)
@@ -65,8 +81,8 @@ func Register(
 	mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/versions/{version}/download", artifactTransfer(p.downloadArtifact, 0))
 	mux.Handle("POST /projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactForm, moveBodyLimit))
 	mux.Handle("PUT /api/projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactAPI, moveBodyLimit))
-	pageWrite("POST /projects/{project}/pages", p.createPageForm)
-	pageWrite("POST /projects/{project}/pages/{page}/edit", p.updatePageForm)
+	pageWrite(createPageForm, p.createPageForm)
+	pageWrite(updatePageForm, p.updatePageForm)
 	handle("POST /projects/{project}/invitations", p.inviteForm)
 	handle("POST /project-invitations/{invitation}/accept", p.acceptInvitationForm)
 	handle("GET /api/me", p.me)
