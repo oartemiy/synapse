@@ -9,12 +9,23 @@ import (
 
 type artifactsView struct {
 	Project   projects.Project
-	Files     []artifactLink
+	Files     []artifactStorageView
 	CanUpload bool
-	Storages  []projects.StorageConnection
-	CSRF      string
-	UploadKey string
+	Upload    artifactUploadFields
 	Next      string
+}
+
+type artifactUploadFields struct {
+	Storages          []projects.StorageConnection
+	CSRF              string
+	UploadKey         string
+	SelectedStorageID string
+}
+
+type artifactStorageView struct {
+	artifactLink
+	StorageLabel string
+	MoveTargets  []projects.StorageConnection
 }
 
 type pageAttachments struct {
@@ -48,16 +59,28 @@ func (p *handler) artifactsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := artifactsView{
-		Project: project, Files: artifactLinks(list.Items), CanUpload: list.CanUpload,
+		Project: project, CanUpload: list.CanUpload,
 		Next: artifactPageURL("/projects/"+project.ID+"/artifacts", "cursor", list.NextCursor),
 	}
-	if list.CanUpload {
-		view.Storages, err = p.projects.ListStorages(r.Context(), actor, projectID)
+	if list.CanUpload || list.CanMove {
+		view.Upload.Storages, err = p.projects.ListStorages(r.Context(), actor, projectID)
 		if err != nil {
 			artifactError(w, r, err)
 			return
 		}
-		view.CSRF, view.UploadKey = p.browser(w, r), newUploadKey()
+		view.Upload.CSRF, view.Upload.UploadKey = p.browser(w, r), newUploadKey()
+	}
+	for i := range list.Items {
+		item := &list.Items[i]
+		file := artifactStorageView{artifactLink: linkToArtifact(*item)}
+		for _, storage := range view.Upload.Storages {
+			if storage.ID == item.StorageID {
+				file.StorageLabel = storage.Label
+			} else if list.CanMove {
+				file.MoveTargets = append(file.MoveTargets, storage)
+			}
+		}
+		view.Files = append(view.Files, file)
 	}
 	page(w, http.StatusOK, "projectArtifacts", view)
 }

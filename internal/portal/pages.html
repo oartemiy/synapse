@@ -221,8 +221,22 @@
 
 {{define "artifactList"}}
 {{if .}}<ul>
-{{range .}}<li><a href="{{.DownloadURL}}">{{.Filename}}</a> ({{.SizeBytes}} bytes)</li>{{end}}
+{{range .}}<li><span><a href="{{.DownloadURL}}">{{.Filename}}</a> ({{.SizeBytes}} bytes)</span>
+  <a href="{{.HistoryURL}}" aria-label="Versions for {{.Filename}}">Versions</a>
+</li>{{end}}
 </ul>{{else}}<p>No files yet.</p>{{end}}
+{{end}}
+
+{{define "artifactUploadFields"}}
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="upload_key" value="{{.UploadKey}}">
+  <label for="artifact-storage">Storage</label>
+  <select id="artifact-storage" name="storage_id" required>
+    {{range .Storages}}
+    <option value="{{.ID}}"{{if or (eq .ID $.SelectedStorageID) (and (not $.SelectedStorageID) .IsDefault)}} selected{{end}}>{{.Label}} ({{.Class}})</option>
+    {{end}}
+  </select>
+  <label>File (up to 100 MiB) <input type="file" name="file" required></label>
 {{end}}
 
 {{define "projectArtifacts"}}<!doctype html>
@@ -232,21 +246,61 @@
 <main>
 <p><a href="/projects/{{.Project.ID}}">Back to project</a></p>
 <h1>Artifacts</h1>
-{{template "artifactList" .Files}}
+{{if .Files}}
+<ul>
+{{range .Files}}
+  <li>
+    <a href="{{.DownloadURL}}">{{.Filename}}</a> ({{.SizeBytes}} bytes){{if .StorageLabel}} · {{.StorageLabel}}{{end}}
+    <a href="{{.HistoryURL}}" aria-label="Versions for {{.Filename}}">Versions</a>
+    {{if .MoveTargets}}
+    <form method="post" action="/projects/{{.ProjectID}}/artifacts/{{.ID}}/storage">
+      <input type="hidden" name="csrf" value="{{$.Upload.CSRF}}">
+      <label for="destination-{{.ID}}">Destination for {{.Filename}}</label>
+      <select id="destination-{{.ID}}" name="storage_id" required>
+        {{range .MoveTargets}}<option value="{{.ID}}">{{.Label}} ({{.Class}})</option>{{end}}
+      </select>
+      <button type="submit">Move file</button>
+    </form>
+    {{end}}
+  </li>
+{{end}}
+</ul>
+{{else}}<p>No files yet.</p>{{end}}
 {{if .Next}}<p><a href="{{.Next}}">More artifacts</a></p>{{end}}
 {{if .CanUpload}}
-{{if .Storages}}
+{{if .Upload.Storages}}
 <form method="post" enctype="multipart/form-data" action="/projects/{{.Project.ID}}/artifacts">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <input type="hidden" name="upload_key" value="{{.UploadKey}}">
-  <label for="artifact-storage">Storage</label>
-  <select id="artifact-storage" name="storage_id" required>
-    {{range .Storages}}<option value="{{.ID}}"{{if .IsDefault}} selected{{end}}>{{.Label}} ({{.Class}})</option>{{end}}
-  </select>
-  <label>File (up to 100 MiB) <input type="file" name="file" required></label>
+  {{template "artifactUploadFields" .Upload}}
   <button type="submit">Upload file</button>
 </form>
 {{else}}<p>No storage is configured for this project.</p>{{end}}
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+
+{{define "artifactVersions"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Current.Filename}} · Versions</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Current.ProjectID}}/artifacts">Back to artifacts</a></p>
+<h1>Versions of {{.Current.Filename}}</h1>
+{{if .Items}}
+<ul>
+  {{range .Items}}<li>
+    <a href="{{.VersionDownloadURL}}">Download v{{.VersionNumber}}</a>
+    · {{.Filename}} ({{.SizeBytes}} bytes){{if eq .VersionID $.Current.VersionID}} · Latest{{end}}
+  </li>{{end}}
+</ul>
+{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Older versions</a></p>{{end}}
+{{if .Upload.Storages}}
+<form method="post" enctype="multipart/form-data" action="{{.Current.HistoryURL}}">
+  {{template "artifactUploadFields" .Upload}}
+  <button type="submit">Upload new version</button>
+</form>
 {{end}}
 </main>
 </body>

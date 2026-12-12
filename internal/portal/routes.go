@@ -20,7 +20,7 @@ func Register(
 ) {
 	p := &handler{
 		cfg: cfg, ids: ids, members: memberCreator, projects: projectService,
-		oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://"), uploads: make(chan struct{}, 4),
+		oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://"), artifactWrites: make(chan struct{}, 4),
 	}
 	handle := func(pattern string, handler http.HandlerFunc) {
 		mount(pattern, handler)
@@ -43,14 +43,21 @@ func Register(
 	handle("GET /projects/{project}/pages/{page}", p.readPage)
 	handle("GET /projects/{project}/pages/{page}/edit", p.editPage)
 	handle("GET /projects/{project}/artifacts", p.artifactsPage)
-	mux.Handle("POST /projects/{project}/artifacts", artifactTransfer(p.uploadArtifactForm, true))
+	mux.Handle("POST /projects/{project}/artifacts", artifactTransfer(p.uploadArtifactForm, uploadBodyLimit))
 	handle("POST /projects/{project}/pages/{page}/attachments", p.attachArtifactForm)
 	handle("GET /api/projects/{project}/storages", p.listStorages)
 	handle("GET /api/projects/{project}/artifacts", p.listArtifacts)
-	mux.Handle("POST /api/projects/{project}/artifacts", artifactTransfer(p.uploadArtifactAPI, true))
+	mux.Handle("POST /api/projects/{project}/artifacts", artifactTransfer(p.uploadArtifactAPI, uploadBodyLimit))
 	handle("GET /api/projects/{project}/pages/{page}/attachments", p.listArtifacts)
 	handle("PUT /api/projects/{project}/pages/{page}/attachments/{artifact}", p.attachArtifactAPI)
-	mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/download", artifactTransfer(p.downloadArtifact, false))
+	mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/download", artifactTransfer(p.downloadArtifact, 0))
+	handle("GET /projects/{project}/artifacts/{artifact}/versions", p.artifactVersionsPage)
+	handle("GET /api/projects/{project}/artifacts/{artifact}/versions", p.listArtifactVersions)
+	mux.Handle("POST /projects/{project}/artifacts/{artifact}/versions", artifactTransfer(p.uploadArtifactForm, uploadBodyLimit))
+	mux.Handle("POST /api/projects/{project}/artifacts/{artifact}/versions", artifactTransfer(p.uploadArtifactAPI, uploadBodyLimit))
+	mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/versions/{version}/download", artifactTransfer(p.downloadArtifact, 0))
+	mux.Handle("POST /projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactForm, moveBodyLimit))
+	mux.Handle("PUT /api/projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactAPI, moveBodyLimit))
 	pageWrite("POST /projects/{project}/pages", p.createPageForm)
 	pageWrite("POST /projects/{project}/pages/{page}/edit", p.updatePageForm)
 	handle("POST /projects/{project}/invitations", p.inviteForm)

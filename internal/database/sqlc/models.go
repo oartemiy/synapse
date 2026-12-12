@@ -9,8 +9,16 @@ import (
 )
 
 type Artifact struct {
+	ID        pgtype.UUID
+	ProjectID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+type ArtifactVersion struct {
 	ID                 pgtype.UUID
 	ProjectID          pgtype.UUID
+	ArtifactID         pgtype.UUID
+	VersionNumber      int64
 	StorageID          pgtype.UUID
 	ObjectKey          string
 	Filename           string

@@ -16,6 +16,7 @@ const (
 	EditPage             ProjectAction = "edit_page"
 	ReadArtifact         ProjectAction = "read_artifact"
 	UploadArtifact       ProjectAction = "upload_artifact"
+	MoveArtifact         ProjectAction = "move_artifact"
 	AttachArtifact       ProjectAction = "attach_artifact"
 	ManageProjectMembers ProjectAction = "manage_project_members"
 	RevokeProjectMember  ProjectAction = "revoke_project_member"
@@ -23,10 +24,10 @@ const (
 
 var projectActions = map[ProjectRole]map[ProjectAction]bool{
 	Viewer: {ReadProject: true, ReadPage: true, ReadArtifact: true},
-	Editor: {ReadProject: true, ReadPage: true, EditPage: true, ReadArtifact: true, UploadArtifact: true, AttachArtifact: true},
+	Editor: {ReadProject: true, ReadPage: true, EditPage: true, ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true},
 	owner: {
 		ReadProject: true, ReadPage: true, EditPage: true,
-		ReadArtifact: true, UploadArtifact: true, AttachArtifact: true,
+		ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true,
 		ManageProjectMembers: true, RevokeProjectMember: true,
 	},
 }

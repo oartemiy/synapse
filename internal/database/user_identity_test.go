@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -101,7 +102,7 @@ func TestSchemaMigrations(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, "UPDATE pages SET revision = 5 WHERE id = $1", pageID); err != nil {
 		t.Fatal(err)
 	}
-	applied, err = provider.Up(ctx)
+	applied, err = provider.UpTo(ctx, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +115,40 @@ func TestSchemaMigrations(t *testing.T) {
 	}
 	if revision != 5 || title != "Existing notes" || content != "Text before migration" {
 		t.Fatalf("artifact migration changed the existing page: revision=%d title=%q content=%q", revision, title, content)
+	}
+
+	var artifactID string
+	if err := conn.QueryRowContext(ctx, `WITH connection AS (
+		INSERT INTO project_storage_connections (project_id, backend_key, label, class)
+		SELECT project_id, 'local', 'Local', 'hot' FROM pages WHERE id = $1
+		RETURNING project_id, id
+	), artifact AS (
+		INSERT INTO artifacts (project_id, storage_id, object_key, filename, size_bytes, sha256, created_by, upload_key, request_fingerprint)
+		SELECT c.project_id, c.id, 'existing/object', 'old.csv', 10, decode(repeat('aa', 32), 'hex'),
+			p.owner_id, uuidv7(), decode(repeat('bb', 32), 'hex')
+		FROM connection c JOIN projects p ON p.id = c.project_id
+		RETURNING id, project_id
+	)
+	INSERT INTO page_artifacts(project_id, page_id, artifact_id)
+	SELECT project_id, $1, id FROM artifact RETURNING artifact_id::text`, pageID).Scan(&artifactID); err != nil {
+		t.Fatal(err)
+	}
+	applied, err = provider.Up(ctx)
+	if err != nil || len(applied) != 1 || applied[0].Source.Version != 4 {
+		t.Fatalf("expected the artifact versions migration, applied %v: %v", applied, err)
+	}
+	var versionID, objectKey, digest, fingerprint string
+	var size, version int64
+	if err := conn.QueryRowContext(ctx, `SELECT v.id::text, v.version_number, v.object_key, v.size_bytes,
+		encode(v.sha256, 'hex'), encode(v.request_fingerprint, 'hex')
+		FROM artifact_versions v JOIN page_artifacts pa ON (pa.project_id, pa.artifact_id) = (v.project_id, v.artifact_id)
+		WHERE pa.page_id = $1 AND pa.artifact_id = $2`, pageID, artifactID).
+		Scan(&versionID, &version, &objectKey, &size, &digest, &fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if versionID != artifactID || version != 1 || objectKey != "existing/object" || size != 10 ||
+		digest != strings.Repeat("aa", 32) || fingerprint != strings.Repeat("bb", 32) {
+		t.Fatal("version migration did not preserve the original attachment and upload metadata")
 	}
 
 	if _, err := provider.DownTo(ctx, 0); err != nil {

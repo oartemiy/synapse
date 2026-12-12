@@ -23,6 +23,19 @@ type PageRelationship struct {
 	Role    acl.ProjectRole
 }
 
+// ArtifactVersionDraft contains the metadata for publishing one stored object.
+type ArtifactVersionDraft struct {
+	ArtifactID  string // Empty when publishing the first version of a new artifact.
+	StorageID   string
+	ObjectKey   string
+	Filename    string
+	SizeBytes   int64
+	Checksum    []byte
+	CreatedBy   string
+	UploadKey   string
+	Fingerprint []byte
+}
+
 type ArtifactRelationship struct {
 	ArtifactRecord
 	OwnerID    string
@@ -42,7 +55,8 @@ type LockedProject struct {
 type Repository interface {
 	StorageConnections(ctx context.Context, projectID, userID string) (ProjectRelationship, []StorageConnection, error)
 	ListArtifactRecords(ctx context.Context, projectID, pageID, userID string, before Cursor, limit int32) (ProjectRelationship, []ArtifactItem, error)
-	ArtifactRelationship(ctx context.Context, projectID, artifactID, userID string) (ArtifactRelationship, error)
+	ArtifactRelationship(ctx context.Context, projectID, artifactID, versionID, userID string) (ArtifactRelationship, error)
+	ListArtifactVersions(ctx context.Context, projectID, artifactID, userID string, before int64, limit int32) (ArtifactRelationship, []Artifact, error)
 	FindUpload(ctx context.Context, projectID, userID, key string) (ArtifactRecord, error)
 	SelectStorage(ctx context.Context, projectID, storageID string) (StorageConnection, error)
 
@@ -65,7 +79,8 @@ type Repository interface {
 type ProjectTransaction interface {
 	FindUpload(ctx context.Context, userID, key string) (ArtifactRecord, error)
 	SelectStorage(ctx context.Context, storageID string) (StorageConnection, error)
-	CreateArtifact(ctx context.Context, draft ArtifactRecord) (Artifact, error)
+	PublishArtifactVersion(ctx context.Context, draft ArtifactVersionDraft) (Artifact, error)
+	MoveArtifact(ctx context.Context, previous ArtifactRecord, storageID, objectKey string) (Artifact, error)
 	AttachmentTargetsExist(ctx context.Context, pageID, artifactID string) (bool, error)
 	AttachArtifact(ctx context.Context, pageID, artifactID string) error
 

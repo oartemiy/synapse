@@ -39,13 +39,10 @@ func (p *handler) uploadArtifact(w http.ResponseWriter, r *http.Request, form bo
 	if !form && !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
 		return
 	}
-	select {
-	case p.uploads <- struct{}{}:
-		defer func() { <-p.uploads }()
-	default:
-		http.Error(w, "Too many concurrent uploads", http.StatusServiceUnavailable)
+	if !p.acquireArtifactWrite(w) {
 		return
 	}
+	defer func() { <-p.artifactWrites }()
 	if r.ContentLength > uploadBodyLimit {
 		http.Error(w, "Upload too large", http.StatusRequestEntityTooLarge)
 		return
@@ -64,17 +61,32 @@ func (p *handler) uploadArtifact(w http.ResponseWriter, r *http.Request, form bo
 	if !ok {
 		return
 	}
-	artifact, replay, err := p.projects.UploadArtifact(r.Context(), session.Principal(), r.PathValue("project"), upload)
+	projectID, artifactID := r.PathValue("project"), r.PathValue("artifact")
+	var artifact projects.Artifact
+	var replay bool
+	if artifactID == "" {
+		artifact, replay, err = p.projects.UploadArtifact(r.Context(), session.Principal(), projectID, upload)
+	} else {
+		artifact, replay, err = p.projects.AppendArtifactVersion(r.Context(), session.Principal(), projectID, artifactID, upload)
+	}
 	if err != nil {
 		artifactError(w, r, err)
 		return
 	}
+	result := linkToArtifact(artifact)
 	if form {
-		http.Redirect(w, r, "/projects/"+artifact.ProjectID+"/artifacts", http.StatusSeeOther)
+		location := "/projects/" + artifact.ProjectID + "/artifacts"
+		if artifactID != "" {
+			location = result.HistoryURL
+		}
+		http.Redirect(w, r, location, http.StatusSeeOther)
 		return
 	}
-	result := linkToArtifact(artifact)
-	w.Header().Set("Location", result.DownloadURL)
+	location := result.DownloadURL
+	if artifactID != "" {
+		location = result.VersionDownloadURL
+	}
+	w.Header().Set("Location", location)
 	status := http.StatusCreated
 	if replay {
 		status = http.StatusOK

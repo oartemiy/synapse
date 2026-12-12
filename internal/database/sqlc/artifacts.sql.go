@@ -50,13 +50,38 @@ func (q *Queries) AttachmentTargetsExist(ctx context.Context, arg AttachmentTarg
 }
 
 const createArtifact = `-- name: CreateArtifact :one
-INSERT INTO artifacts (project_id, storage_id, object_key, filename, size_bytes, sha256, created_by, upload_key, request_fingerprint)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, project_id, storage_id, object_key, filename, size_bytes, sha256, created_by, created_at, upload_key, request_fingerprint
+INSERT INTO artifacts (project_id) VALUES ($1)
+RETURNING id, project_id, created_at
 `
 
-type CreateArtifactParams struct {
-	ProjectID          pgtype.UUID
+func (q *Queries) CreateArtifact(ctx context.Context, projectID pgtype.UUID) (Artifact, error) {
+	row := q.db.QueryRow(ctx, createArtifact, projectID)
+	var i Artifact
+	err := row.Scan(&i.ID, &i.ProjectID, &i.CreatedAt)
+	return i, err
+}
+
+const createArtifactVersion = `-- name: CreateArtifactVersion :one
+WITH version AS (
+    INSERT INTO artifact_versions (
+        project_id, artifact_id, version_number, storage_id, object_key, filename,
+        size_bytes, sha256, created_by, upload_key, request_fingerprint
+    )
+    SELECT a.project_id, a.id, COALESCE((
+        SELECT max(v.version_number) FROM artifact_versions v
+        WHERE (v.project_id, v.artifact_id) = (a.project_id, a.id)
+    ), 0) + 1, $1, $2, $3,
+        $4, $5, $6, $7, $8
+    FROM artifacts a
+    WHERE a.project_id = $9 AND a.id = $10
+    RETURNING id, project_id, artifact_id, version_number, storage_id, object_key, filename, size_bytes, sha256, created_by, created_at, upload_key, request_fingerprint
+)
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.created_at AS artifact_created_at
+FROM version v
+JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
+`
+
+type CreateArtifactVersionParams struct {
 	StorageID          pgtype.UUID
 	ObjectKey          string
 	Filename           string
@@ -65,11 +90,17 @@ type CreateArtifactParams struct {
 	CreatedBy          pgtype.UUID
 	UploadKey          pgtype.UUID
 	RequestFingerprint []byte
+	ProjectID          pgtype.UUID
+	ArtifactID         pgtype.UUID
 }
 
-func (q *Queries) CreateArtifact(ctx context.Context, arg CreateArtifactParams) (Artifact, error) {
-	row := q.db.QueryRow(ctx, createArtifact,
-		arg.ProjectID,
+type CreateArtifactVersionRow struct {
+	ArtifactVersion   ArtifactVersion
+	ArtifactCreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) CreateArtifactVersion(ctx context.Context, arg CreateArtifactVersionParams) (CreateArtifactVersionRow, error) {
+	row := q.db.QueryRow(ctx, createArtifactVersion,
 		arg.StorageID,
 		arg.ObjectKey,
 		arg.Filename,
@@ -78,20 +109,25 @@ func (q *Queries) CreateArtifact(ctx context.Context, arg CreateArtifactParams) 
 		arg.CreatedBy,
 		arg.UploadKey,
 		arg.RequestFingerprint,
+		arg.ProjectID,
+		arg.ArtifactID,
 	)
-	var i Artifact
+	var i CreateArtifactVersionRow
 	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.StorageID,
-		&i.ObjectKey,
-		&i.Filename,
-		&i.SizeBytes,
-		&i.Sha256,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UploadKey,
-		&i.RequestFingerprint,
+		&i.ArtifactVersion.ID,
+		&i.ArtifactVersion.ProjectID,
+		&i.ArtifactVersion.ArtifactID,
+		&i.ArtifactVersion.VersionNumber,
+		&i.ArtifactVersion.StorageID,
+		&i.ArtifactVersion.ObjectKey,
+		&i.ArtifactVersion.Filename,
+		&i.ArtifactVersion.SizeBytes,
+		&i.ArtifactVersion.Sha256,
+		&i.ArtifactVersion.CreatedBy,
+		&i.ArtifactVersion.CreatedAt,
+		&i.ArtifactVersion.UploadKey,
+		&i.ArtifactVersion.RequestFingerprint,
+		&i.ArtifactCreatedAt,
 	)
 	return i, err
 }
@@ -131,43 +167,59 @@ func (q *Queries) CreateStorageConnection(ctx context.Context, arg CreateStorage
 }
 
 const getArtifactRelationship = `-- name: GetArtifactRelationship :one
-SELECT a.id, a.project_id, a.storage_id, a.object_key, a.filename, a.size_bytes, a.sha256, a.created_by, a.created_at, a.upload_key, a.request_fingerprint, s.backend_key, p.owner_id, COALESCE(m.role, '')::text AS role
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.created_at AS artifact_created_at, s.backend_key, p.owner_id, COALESCE(m.role, '')::text AS role
 FROM artifacts a
-JOIN project_storage_connections s ON (s.project_id, s.id) = (a.project_id, a.storage_id)
+JOIN LATERAL (
+    SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint FROM artifact_versions v
+    WHERE (v.project_id, v.artifact_id) = (a.project_id, a.id)
+       AND ($1::uuid IS NULL OR v.id = $1)
+    ORDER BY v.version_number DESC LIMIT 1
+) v ON true
+JOIN project_storage_connections s ON (s.project_id, s.id) = (v.project_id, v.storage_id)
 JOIN projects p ON p.id = a.project_id
-LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = $1
-WHERE a.project_id = $2 AND a.id = $3
-    AND (p.owner_id = $1 OR m.user_id IS NOT NULL)
+LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = $2
+WHERE a.project_id = $3 AND a.id = $4
+    AND (p.owner_id = $2 OR m.user_id IS NOT NULL)
 `
 
 type GetArtifactRelationshipParams struct {
+	VersionID  pgtype.UUID
 	UserID     pgtype.UUID
 	ProjectID  pgtype.UUID
 	ArtifactID pgtype.UUID
 }
 
 type GetArtifactRelationshipRow struct {
-	Artifact   Artifact
-	BackendKey string
-	OwnerID    pgtype.UUID
-	Role       string
+	ArtifactVersion   ArtifactVersion
+	ArtifactCreatedAt pgtype.Timestamptz
+	BackendKey        string
+	OwnerID           pgtype.UUID
+	Role              string
 }
 
 func (q *Queries) GetArtifactRelationship(ctx context.Context, arg GetArtifactRelationshipParams) (GetArtifactRelationshipRow, error) {
-	row := q.db.QueryRow(ctx, getArtifactRelationship, arg.UserID, arg.ProjectID, arg.ArtifactID)
+	row := q.db.QueryRow(ctx, getArtifactRelationship,
+		arg.VersionID,
+		arg.UserID,
+		arg.ProjectID,
+		arg.ArtifactID,
+	)
 	var i GetArtifactRelationshipRow
 	err := row.Scan(
-		&i.Artifact.ID,
-		&i.Artifact.ProjectID,
-		&i.Artifact.StorageID,
-		&i.Artifact.ObjectKey,
-		&i.Artifact.Filename,
-		&i.Artifact.SizeBytes,
-		&i.Artifact.Sha256,
-		&i.Artifact.CreatedBy,
-		&i.Artifact.CreatedAt,
-		&i.Artifact.UploadKey,
-		&i.Artifact.RequestFingerprint,
+		&i.ArtifactVersion.ID,
+		&i.ArtifactVersion.ProjectID,
+		&i.ArtifactVersion.ArtifactID,
+		&i.ArtifactVersion.VersionNumber,
+		&i.ArtifactVersion.StorageID,
+		&i.ArtifactVersion.ObjectKey,
+		&i.ArtifactVersion.Filename,
+		&i.ArtifactVersion.SizeBytes,
+		&i.ArtifactVersion.Sha256,
+		&i.ArtifactVersion.CreatedBy,
+		&i.ArtifactVersion.CreatedAt,
+		&i.ArtifactVersion.UploadKey,
+		&i.ArtifactVersion.RequestFingerprint,
+		&i.ArtifactCreatedAt,
 		&i.BackendKey,
 		&i.OwnerID,
 		&i.Role,
@@ -225,8 +277,10 @@ func (q *Queries) GetStorageConnection(ctx context.Context, arg GetStorageConnec
 }
 
 const getUpload = `-- name: GetUpload :one
-SELECT id, project_id, storage_id, object_key, filename, size_bytes, sha256, created_by, created_at, upload_key, request_fingerprint FROM artifacts
-WHERE project_id = $1 AND created_by = $2 AND upload_key = $3
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.created_at AS artifact_created_at
+FROM artifact_versions v
+JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
+WHERE v.project_id = $1 AND v.created_by = $2 AND v.upload_key = $3
 `
 
 type GetUploadParams struct {
@@ -235,30 +289,106 @@ type GetUploadParams struct {
 	UploadKey pgtype.UUID
 }
 
-func (q *Queries) GetUpload(ctx context.Context, arg GetUploadParams) (Artifact, error) {
+type GetUploadRow struct {
+	ArtifactVersion   ArtifactVersion
+	ArtifactCreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetUpload(ctx context.Context, arg GetUploadParams) (GetUploadRow, error) {
 	row := q.db.QueryRow(ctx, getUpload, arg.ProjectID, arg.CreatedBy, arg.UploadKey)
-	var i Artifact
+	var i GetUploadRow
 	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.StorageID,
-		&i.ObjectKey,
-		&i.Filename,
-		&i.SizeBytes,
-		&i.Sha256,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UploadKey,
-		&i.RequestFingerprint,
+		&i.ArtifactVersion.ID,
+		&i.ArtifactVersion.ProjectID,
+		&i.ArtifactVersion.ArtifactID,
+		&i.ArtifactVersion.VersionNumber,
+		&i.ArtifactVersion.StorageID,
+		&i.ArtifactVersion.ObjectKey,
+		&i.ArtifactVersion.Filename,
+		&i.ArtifactVersion.SizeBytes,
+		&i.ArtifactVersion.Sha256,
+		&i.ArtifactVersion.CreatedBy,
+		&i.ArtifactVersion.CreatedAt,
+		&i.ArtifactVersion.UploadKey,
+		&i.ArtifactVersion.RequestFingerprint,
+		&i.ArtifactCreatedAt,
 	)
 	return i, err
 }
 
+const listArtifactVersions = `-- name: ListArtifactVersions :many
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.created_at AS artifact_created_at
+FROM artifact_versions v
+JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
+WHERE v.project_id = $1 AND v.artifact_id = $2
+    AND ($3::bigint IS NULL OR v.version_number < $3)
+ORDER BY v.version_number DESC
+LIMIT $4
+`
+
+type ListArtifactVersionsParams struct {
+	ProjectID     pgtype.UUID
+	ArtifactID    pgtype.UUID
+	BeforeVersion pgtype.Int8
+	PageLimit     int32
+}
+
+type ListArtifactVersionsRow struct {
+	ArtifactVersion   ArtifactVersion
+	ArtifactCreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListArtifactVersions(ctx context.Context, arg ListArtifactVersionsParams) ([]ListArtifactVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listArtifactVersions,
+		arg.ProjectID,
+		arg.ArtifactID,
+		arg.BeforeVersion,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListArtifactVersionsRow
+	for rows.Next() {
+		var i ListArtifactVersionsRow
+		if err := rows.Scan(
+			&i.ArtifactVersion.ID,
+			&i.ArtifactVersion.ProjectID,
+			&i.ArtifactVersion.ArtifactID,
+			&i.ArtifactVersion.VersionNumber,
+			&i.ArtifactVersion.StorageID,
+			&i.ArtifactVersion.ObjectKey,
+			&i.ArtifactVersion.Filename,
+			&i.ArtifactVersion.SizeBytes,
+			&i.ArtifactVersion.Sha256,
+			&i.ArtifactVersion.CreatedBy,
+			&i.ArtifactVersion.CreatedAt,
+			&i.ArtifactVersion.UploadKey,
+			&i.ArtifactVersion.RequestFingerprint,
+			&i.ArtifactCreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listArtifacts = `-- name: ListArtifacts :many
-SELECT id, project_id, storage_id, object_key, filename, size_bytes, sha256, created_by, created_at, upload_key, request_fingerprint FROM artifacts
-WHERE project_id = $1
-    AND ($2::uuid IS NULL OR (created_at, id) < ($3::timestamptz, $2::uuid))
-ORDER BY created_at DESC, id DESC
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.created_at AS artifact_created_at
+FROM artifacts a
+JOIN LATERAL (
+    SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint FROM artifact_versions v
+    WHERE (v.project_id, v.artifact_id) = (a.project_id, a.id)
+    ORDER BY v.version_number DESC LIMIT 1
+) v ON true
+WHERE a.project_id = $1
+    AND ($2::uuid IS NULL OR (a.created_at, a.id) < ($3::timestamptz, $2::uuid))
+ORDER BY a.created_at DESC, a.id DESC
 LIMIT $4
 `
 
@@ -269,7 +399,12 @@ type ListArtifactsParams struct {
 	PageLimit  int32
 }
 
-func (q *Queries) ListArtifacts(ctx context.Context, arg ListArtifactsParams) ([]Artifact, error) {
+type ListArtifactsRow struct {
+	ArtifactVersion   ArtifactVersion
+	ArtifactCreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListArtifacts(ctx context.Context, arg ListArtifactsParams) ([]ListArtifactsRow, error) {
 	rows, err := q.db.Query(ctx, listArtifacts,
 		arg.ProjectID,
 		arg.BeforeID,
@@ -280,21 +415,24 @@ func (q *Queries) ListArtifacts(ctx context.Context, arg ListArtifactsParams) ([
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Artifact
+	var items []ListArtifactsRow
 	for rows.Next() {
-		var i Artifact
+		var i ListArtifactsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.StorageID,
-			&i.ObjectKey,
-			&i.Filename,
-			&i.SizeBytes,
-			&i.Sha256,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UploadKey,
-			&i.RequestFingerprint,
+			&i.ArtifactVersion.ID,
+			&i.ArtifactVersion.ProjectID,
+			&i.ArtifactVersion.ArtifactID,
+			&i.ArtifactVersion.VersionNumber,
+			&i.ArtifactVersion.StorageID,
+			&i.ArtifactVersion.ObjectKey,
+			&i.ArtifactVersion.Filename,
+			&i.ArtifactVersion.SizeBytes,
+			&i.ArtifactVersion.Sha256,
+			&i.ArtifactVersion.CreatedBy,
+			&i.ArtifactVersion.CreatedAt,
+			&i.ArtifactVersion.UploadKey,
+			&i.ArtifactVersion.RequestFingerprint,
+			&i.ArtifactCreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -307,9 +445,14 @@ func (q *Queries) ListArtifacts(ctx context.Context, arg ListArtifactsParams) ([
 }
 
 const listPageArtifacts = `-- name: ListPageArtifacts :many
-SELECT a.id, a.project_id, a.storage_id, a.object_key, a.filename, a.size_bytes, a.sha256, a.created_by, a.created_at, a.upload_key, a.request_fingerprint, pa.attached_at
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.created_at AS artifact_created_at, pa.attached_at
 FROM page_artifacts pa
 JOIN artifacts a ON (a.project_id, a.id) = (pa.project_id, pa.artifact_id)
+JOIN LATERAL (
+    SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint FROM artifact_versions v
+    WHERE (v.project_id, v.artifact_id) = (a.project_id, a.id)
+    ORDER BY v.version_number DESC LIMIT 1
+) v ON true
 WHERE pa.project_id = $1 AND pa.page_id = $2
     AND ($3::uuid IS NULL OR (pa.attached_at, pa.artifact_id) < ($4::timestamptz, $3::uuid))
 ORDER BY pa.attached_at DESC, pa.artifact_id DESC
@@ -325,8 +468,9 @@ type ListPageArtifactsParams struct {
 }
 
 type ListPageArtifactsRow struct {
-	Artifact   Artifact
-	AttachedAt pgtype.Timestamptz
+	ArtifactVersion   ArtifactVersion
+	ArtifactCreatedAt pgtype.Timestamptz
+	AttachedAt        pgtype.Timestamptz
 }
 
 func (q *Queries) ListPageArtifacts(ctx context.Context, arg ListPageArtifactsParams) ([]ListPageArtifactsRow, error) {
@@ -345,17 +489,20 @@ func (q *Queries) ListPageArtifacts(ctx context.Context, arg ListPageArtifactsPa
 	for rows.Next() {
 		var i ListPageArtifactsRow
 		if err := rows.Scan(
-			&i.Artifact.ID,
-			&i.Artifact.ProjectID,
-			&i.Artifact.StorageID,
-			&i.Artifact.ObjectKey,
-			&i.Artifact.Filename,
-			&i.Artifact.SizeBytes,
-			&i.Artifact.Sha256,
-			&i.Artifact.CreatedBy,
-			&i.Artifact.CreatedAt,
-			&i.Artifact.UploadKey,
-			&i.Artifact.RequestFingerprint,
+			&i.ArtifactVersion.ID,
+			&i.ArtifactVersion.ProjectID,
+			&i.ArtifactVersion.ArtifactID,
+			&i.ArtifactVersion.VersionNumber,
+			&i.ArtifactVersion.StorageID,
+			&i.ArtifactVersion.ObjectKey,
+			&i.ArtifactVersion.Filename,
+			&i.ArtifactVersion.SizeBytes,
+			&i.ArtifactVersion.Sha256,
+			&i.ArtifactVersion.CreatedBy,
+			&i.ArtifactVersion.CreatedAt,
+			&i.ArtifactVersion.UploadKey,
+			&i.ArtifactVersion.RequestFingerprint,
+			&i.ArtifactCreatedAt,
 			&i.AttachedAt,
 		); err != nil {
 			return nil, err
@@ -402,11 +549,11 @@ func (q *Queries) ListStorageConnections(ctx context.Context, projectID pgtype.U
 }
 
 const listStoredObjectKeys = `-- name: ListStoredObjectKeys :many
-SELECT a.object_key
-FROM artifacts a
-JOIN project_storage_connections s ON (s.project_id, s.id) = (a.project_id, a.storage_id)
+SELECT v.object_key
+FROM artifact_versions v
+JOIN project_storage_connections s ON (s.project_id, s.id) = (v.project_id, v.storage_id)
 WHERE s.backend_key = $1
-ORDER BY a.object_key
+ORDER BY v.object_key
 `
 
 func (q *Queries) ListStoredObjectKeys(ctx context.Context, backendKey string) ([]string, error) {
@@ -427,4 +574,56 @@ func (q *Queries) ListStoredObjectKeys(ctx context.Context, backendKey string) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const moveArtifact = `-- name: MoveArtifact :one
+UPDATE artifact_versions v
+SET storage_id = $1, object_key = $2
+WHERE v.project_id = $3 AND v.artifact_id = $4
+    AND v.id = $5 AND v.storage_id = $6 AND v.object_key = $7
+    AND NOT EXISTS (
+        SELECT 1 FROM artifact_versions newer
+        WHERE (newer.project_id, newer.artifact_id) = (v.project_id, v.artifact_id)
+            AND newer.version_number > v.version_number
+    )
+RETURNING v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint
+`
+
+type MoveArtifactParams struct {
+	Destination    pgtype.UUID
+	DestinationKey string
+	ProjectID      pgtype.UUID
+	ArtifactID     pgtype.UUID
+	VersionID      pgtype.UUID
+	Source         pgtype.UUID
+	SourceKey      string
+}
+
+func (q *Queries) MoveArtifact(ctx context.Context, arg MoveArtifactParams) (ArtifactVersion, error) {
+	row := q.db.QueryRow(ctx, moveArtifact,
+		arg.Destination,
+		arg.DestinationKey,
+		arg.ProjectID,
+		arg.ArtifactID,
+		arg.VersionID,
+		arg.Source,
+		arg.SourceKey,
+	)
+	var i ArtifactVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.ArtifactID,
+		&i.VersionNumber,
+		&i.StorageID,
+		&i.ObjectKey,
+		&i.Filename,
+		&i.SizeBytes,
+		&i.Sha256,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UploadKey,
+		&i.RequestFingerprint,
+	)
+	return i, err
 }

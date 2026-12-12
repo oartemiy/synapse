@@ -22,6 +22,7 @@ var (
 	ErrStorageSelection = errors.New("select a project storage or configure a default")
 	ErrStorageOffline   = errors.New("artifact storage unavailable")
 	ErrArtifactSize     = errors.New("file exceeds 100 MiB")
+	ErrMoveConflict     = errors.New("artifact storage changed during the move")
 	ErrUploadConflict   = errors.New("idempotency key already used for a different upload")
 	ErrInvalidArtifact  = errors.New("invalid artifact request")
 	compactID           = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -46,20 +47,21 @@ type StorageConnection struct {
 }
 
 type Artifact struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"project_id"`
-	StorageID string    `json:"storage_id"`
-	Filename  string    `json:"filename"`
-	SizeBytes int64     `json:"size_bytes"`
-	CreatedAt time.Time `json:"created_at"`
+	VersionID        string    `json:"version_id"`
+	VersionNumber    int64     `json:"version_number"`
+	VersionCreatedAt time.Time `json:"version_created_at"`
+	ID               string    `json:"id"`
+	ProjectID        string    `json:"project_id"`
+	StorageID        string    `json:"storage_id"`
+	Filename         string    `json:"filename"`
+	SizeBytes        int64     `json:"size_bytes"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 type ArtifactRecord struct {
 	Artifact
 	ObjectKey   string
 	Checksum    []byte
-	CreatedBy   string
-	UploadKey   string
 	Fingerprint []byte
 }
 
@@ -77,20 +79,28 @@ type ArtifactList struct {
 	Items      []Artifact `json:"items"`
 	NextCursor *string    `json:"next_cursor"`
 	CanUpload  bool       `json:"-"`
+	CanMove    bool       `json:"-"`
 	CanAttach  bool       `json:"-"`
 }
 
+func artifactPageSize(limit string) (int32, error) {
+	if limit == "" {
+		return 50, nil
+	}
+	count, err := strconv.ParseInt(limit, 10, 32)
+	if err != nil || count < 1 || count > 100 {
+		return 0, ErrInvalidArtifact
+	}
+	return int32(count), nil
+}
+
 func pagination(limit, cursor string) (int32, Cursor, error) {
-	n := int64(50)
-	if limit != "" {
-		var err error
-		n, err = strconv.ParseInt(limit, 10, 32)
-		if err != nil || n < 1 || n > 100 {
-			return 0, Cursor{}, ErrInvalidArtifact
-		}
+	count, err := artifactPageSize(limit)
+	if err != nil {
+		return 0, Cursor{}, err
 	}
 	if cursor == "" {
-		return int32(n), Cursor{}, nil
+		return count, Cursor{}, nil
 	}
 	if len(cursor) > 80 {
 		return 0, Cursor{}, ErrInvalidArtifact
@@ -104,7 +114,7 @@ func pagination(limit, cursor string) (int32, Cursor, error) {
 	if err != nil || timestamp < 0 || timestamp > 253402300799999999 || !compactID.MatchString(id) {
 		return 0, Cursor{}, ErrInvalidArtifact
 	}
-	return int32(n), Cursor{ID: id, Time: time.UnixMicro(timestamp)}, nil
+	return count, Cursor{ID: id, Time: time.UnixMicro(timestamp)}, nil
 }
 
 func (s *Service) ListArtifacts(ctx context.Context, actor acl.Principal, projectID, pageID, limit, cursor string) (ArtifactList, error) {
@@ -121,6 +131,7 @@ func (s *Service) ListArtifacts(ctx context.Context, actor acl.Principal, projec
 	}
 	result := ArtifactList{
 		CanUpload: acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.UploadArtifact),
+		CanMove:   acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.MoveArtifact),
 		CanAttach: acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.AttachArtifact),
 	}
 	if len(rows) > int(count) {
@@ -167,26 +178,46 @@ func (s *Service) AttachArtifact(ctx context.Context, actor acl.Principal, proje
 }
 
 func (s *Service) OpenArtifact(ctx context.Context, actor acl.Principal, projectID, artifactID string) (Artifact, io.ReadCloser, error) {
-	record, err := s.repository.ArtifactRelationship(ctx, projectID, artifactID, actor.ID)
+	return s.OpenArtifactVersion(ctx, actor, projectID, artifactID, "")
+}
+
+func (s *Service) OpenArtifactVersion(ctx context.Context, actor acl.Principal, projectID, artifactID, versionID string) (Artifact, io.ReadCloser, error) {
+	record, err := s.artifactAccess(ctx, actor, projectID, artifactID, versionID)
 	if err != nil {
 		return Artifact{}, nil, err
 	}
-	if !acl.CanAccessProject(actor, record.OwnerID, record.Role, acl.ReadArtifact) {
-		return Artifact{}, nil, ErrNotFound
+	content, err := s.openArtifactContent(ctx, record)
+	if err != nil {
+		return Artifact{}, nil, err
 	}
+	return record.Artifact, content, nil
+}
+
+func (s *Service) artifactAccess(ctx context.Context, actor acl.Principal, projectID, artifactID, versionID string) (ArtifactRelationship, error) {
+	record, err := s.repository.ArtifactRelationship(ctx, projectID, artifactID, versionID, actor.ID)
+	if err != nil {
+		return ArtifactRelationship{}, err
+	}
+	if !acl.CanAccessProject(actor, record.OwnerID, record.Role, acl.ReadArtifact) {
+		return ArtifactRelationship{}, ErrNotFound
+	}
+	return record, nil
+}
+
+func (s *Service) openArtifactContent(ctx context.Context, record ArtifactRelationship) (io.ReadCloser, error) {
 	store := s.storage[record.BackendKey]
 	if store == nil {
-		return Artifact{}, nil, ErrStorageOffline
+		return nil, ErrStorageOffline
 	}
 	content, size, err := store.Open(ctx, record.ObjectKey)
 	if err != nil {
-		return Artifact{}, nil, fmt.Errorf("%w: %w", ErrStorageOffline, err)
+		return nil, fmt.Errorf("%w: %w", ErrStorageOffline, err)
 	}
 	if size != record.SizeBytes {
 		_ = content.Close()
-		return Artifact{}, nil, ErrStorageOffline
+		return nil, ErrStorageOffline
 	}
-	return record.Artifact, content, nil
+	return content, nil
 }
 
 func validFilename(name string) bool {

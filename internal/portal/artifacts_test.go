@@ -278,7 +278,7 @@ func TestArtifactHTTP(t *testing.T) {
 			t.Fatalf("expected foreign key violation, got %v", err)
 		}
 	}
-	foreignKey("UPDATE artifacts SET storage_id = $1 WHERE id = $2", foreign.ID, artifact.ID)
+	foreignKey("UPDATE artifact_versions SET storage_id = $1 WHERE id = $2", foreign.ID, artifact.VersionID)
 	foreignKey("INSERT INTO page_artifacts(project_id, page_id, artifact_id) VALUES ($1, $2, $3)", other.ID, otherPage.ID, artifact.ID)
 	foreignKey("INSERT INTO page_artifacts(project_id, page_id, artifact_id) VALUES ($1, $2, $3)", project.ID, otherPage.ID, artifact.ID)
 }

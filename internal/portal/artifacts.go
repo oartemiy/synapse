@@ -16,20 +16,24 @@ import (
 
 type artifactLink struct {
 	projects.Artifact
-	DownloadURL string `json:"download_url"`
+	DownloadURL        string `json:"download_url"`
+	VersionDownloadURL string `json:"version_download_url"`
+	HistoryURL         string `json:"-"`
 }
 
 func linkToArtifact(artifact projects.Artifact) artifactLink {
+	path := "/projects/" + artifact.ProjectID + "/artifacts/" + artifact.ID
 	return artifactLink{
-		Artifact:    artifact,
-		DownloadURL: "/api/projects/" + artifact.ProjectID + "/artifacts/" + artifact.ID + "/download",
+		Artifact: artifact, DownloadURL: "/api" + path + "/download",
+		VersionDownloadURL: "/api" + path + "/versions/" + artifact.VersionID + "/download",
+		HistoryURL:         path + "/versions",
 	}
 }
 
 func artifactLinks(items []projects.Artifact) []artifactLink {
 	links := make([]artifactLink, 0, len(items))
-	for _, item := range items {
-		links = append(links, linkToArtifact(item))
+	for i := range items {
+		links = append(links, linkToArtifact(items[i]))
 	}
 	return links
 }
@@ -88,7 +92,7 @@ func (p *handler) downloadArtifact(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	artifact, content, err := p.projects.OpenArtifact(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("artifact"))
+	artifact, content, err := p.projects.OpenArtifactVersion(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("artifact"), r.PathValue("version"))
 	if err != nil {
 		artifactError(w, r, err)
 		return
@@ -118,7 +122,7 @@ func artifactError(w http.ResponseWriter, r *http.Request, err error) {
 		http.Error(w, "Upload too large", http.StatusRequestEntityTooLarge)
 	case errors.Is(err, projects.ErrInvalidArtifact):
 		http.Error(w, projects.ErrInvalidArtifact.Error(), http.StatusBadRequest)
-	case errors.Is(err, projects.ErrStorageSelection), errors.Is(err, projects.ErrUploadConflict):
+	case errors.Is(err, projects.ErrStorageSelection), errors.Is(err, projects.ErrUploadConflict), errors.Is(err, projects.ErrMoveConflict):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, projects.ErrStorageOffline):
 		slog.WarnContext(r.Context(), "artifact storage unavailable", "project_id", r.PathValue("project"), "artifact_id", r.PathValue("artifact"))
