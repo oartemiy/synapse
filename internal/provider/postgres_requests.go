@@ -44,10 +44,6 @@ func (r *postgresRepository) SaveCode(ctx context.Context, id, browserID, codeDi
 	}))
 }
 
-func (r *postgresRepository) DeleteRequest(ctx context.Context, id string) error {
-	return r.queries.DeleteRequest(ctx, id)
-}
-
 func (r *postgresRepository) DeclineRequest(ctx context.Context, id, browserID string) error {
 	return requireAffected(r.queries.DeclineRequest(ctx, db.DeclineRequestParams{ID: id, BrowserID: browserID}))
 }

@@ -14,16 +14,23 @@ const (
 	ReadProject          ProjectAction = "read_project"
 	ReadPage             ProjectAction = "read_page"
 	EditPage             ProjectAction = "edit_page"
+	ReadArtifact         ProjectAction = "read_artifact"
+	UploadArtifact       ProjectAction = "upload_artifact"
+	MoveArtifact         ProjectAction = "move_artifact"
+	AttachArtifact       ProjectAction = "attach_artifact"
+	PublishProject       ProjectAction = "publish_project"
+	RevokePublication    ProjectAction = "revoke_publication"
 	ManageProjectMembers ProjectAction = "manage_project_members"
 	RevokeProjectMember  ProjectAction = "revoke_project_member"
 )
 
 var projectActions = map[ProjectRole]map[ProjectAction]bool{
-	Viewer: {ReadProject: true, ReadPage: true},
-	Editor: {ReadProject: true, ReadPage: true, EditPage: true},
+	Viewer: {ReadProject: true, ReadPage: true, ReadArtifact: true},
+	Editor: {ReadProject: true, ReadPage: true, EditPage: true, ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true},
 	owner: {
 		ReadProject: true, ReadPage: true, EditPage: true,
-		ManageProjectMembers: true, RevokeProjectMember: true,
+		ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true,
+		PublishProject: true, RevokePublication: true, ManageProjectMembers: true, RevokeProjectMember: true,
 	},
 }
 
@@ -32,6 +39,10 @@ func ValidProjectRole(role ProjectRole) bool {
 }
 
 func CanCreateProject(actor Principal) bool {
+	return isPortalMember(actor)
+}
+
+func CanManageOwnProjectInvitations(actor Principal) bool {
 	return isPortalMember(actor)
 }
 

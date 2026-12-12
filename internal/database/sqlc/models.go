@@ -8,6 +8,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ActivePublication struct {
+	ID          pgtype.UUID
+	ProjectID   pgtype.UUID
+	Title       string
+	PublishedAt pgtype.Timestamptz
+}
+
+type Artifact struct {
+	ID        pgtype.UUID
+	ProjectID pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+type ArtifactVersion struct {
+	ID                 pgtype.UUID
+	ProjectID          pgtype.UUID
+	ArtifactID         pgtype.UUID
+	VersionNumber      int64
+	StorageID          pgtype.UUID
+	ObjectKey          string
+	Filename           string
+	SizeBytes          int64
+	Sha256             []byte
+	CreatedBy          pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+	UploadKey          pgtype.UUID
+	RequestFingerprint []byte
+}
+
 type OidcAccessToken struct {
 	ID        string
 	SessionID string
@@ -42,6 +71,13 @@ type Page struct {
 	Revision  int64
 }
 
+type PageArtifact struct {
+	ProjectID  pgtype.UUID
+	PageID     pgtype.UUID
+	ArtifactID pgtype.UUID
+	AttachedAt pgtype.Timestamptz
+}
+
 type Project struct {
 	ID        pgtype.UUID
 	Name      string
@@ -61,6 +97,41 @@ type ProjectMembership struct {
 	ProjectID pgtype.UUID
 	UserID    pgtype.UUID
 	Role      string
+}
+
+type ProjectPublication struct {
+	ID          pgtype.UUID
+	ProjectID   pgtype.UUID
+	Title       string
+	PublishedBy pgtype.UUID
+	PublishedAt pgtype.Timestamptz
+	RevokedAt   pgtype.Timestamptz
+}
+
+type ProjectStorageConnection struct {
+	ID         pgtype.UUID
+	ProjectID  pgtype.UUID
+	BackendKey string
+	Label      string
+	Class      string
+	IsDefault  bool
+}
+
+type PublicationFile struct {
+	ProjectID     pgtype.UUID
+	PublicationID pgtype.UUID
+	PageID        pgtype.UUID
+	VersionID     pgtype.UUID
+}
+
+type PublicationPage struct {
+	ID             pgtype.UUID
+	ProjectID      pgtype.UUID
+	PublicationID  pgtype.UUID
+	SourcePageID   pgtype.UUID
+	SourceRevision int64
+	Title          string
+	Content        string
 }
 
 type Session struct {

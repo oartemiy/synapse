@@ -23,6 +23,26 @@ type PageRelationship struct {
 	Role    acl.ProjectRole
 }
 
+// ArtifactVersionDraft contains the metadata for publishing one stored object.
+type ArtifactVersionDraft struct {
+	ArtifactID  string // Empty when publishing the first version of a new artifact.
+	StorageID   string
+	ObjectKey   string
+	Filename    string
+	SizeBytes   int64
+	Checksum    []byte
+	CreatedBy   string
+	UploadKey   string
+	Fingerprint []byte
+}
+
+type ArtifactRelationship struct {
+	ArtifactRecord
+	OwnerID    string
+	Role       acl.ProjectRole
+	BackendKey string
+}
+
 // ErrProjectNotFound means WithLockedProject could not acquire a lock because the project does not exist.
 var ErrProjectNotFound = errors.New("project not found")
 
@@ -33,8 +53,22 @@ type LockedProject struct {
 }
 
 type Repository interface {
+	ListPublicationOptions(ctx context.Context, projectID string) ([]PublicationOption, error)
+	ListPublications(ctx context.Context, beforeID string, limit int32) ([]Publication, error)
+	ListProjectPublications(ctx context.Context, projectID, beforeID string, limit int32) ([]ManagedPublication, error)
+	GetPublication(ctx context.Context, publicationID string) (PublicationSnapshot, error)
+	GetPublishedFile(ctx context.Context, publicationID, pageID, versionID string) (PublishedFileLocation, error)
+
+	StorageConnections(ctx context.Context, projectID, userID string) (ProjectRelationship, []StorageConnection, error)
+	ListArtifactRecords(ctx context.Context, projectID, pageID, userID string, before Cursor, limit int32) (ProjectRelationship, []ArtifactItem, error)
+	ArtifactRelationship(ctx context.Context, projectID, artifactID, versionID, userID string) (ArtifactRelationship, error)
+	ListArtifactVersions(ctx context.Context, projectID, artifactID, userID string, before int64, limit int32) (ArtifactRelationship, []Artifact, error)
+	FindUpload(ctx context.Context, projectID, userID, key string) (ArtifactRecord, error)
+	SelectStorage(ctx context.Context, projectID, storageID string) (StorageConnection, error)
+
 	Create(ctx context.Context, name, ownerID string) (Project, error)
 	ListRelationships(ctx context.Context, userID string) ([]ProjectRelationship, error)
+	// GetRelationship returns a project only if the user owns it or has a membership.
 	GetRelationship(ctx context.Context, projectID, userID string) (ProjectRelationship, error)
 	ListProjectPages(ctx context.Context, projectID, userID string) (ProjectPagesRelationship, error)
 	// GetPageRelationship scopes the lookup to expectedProjectID when it is supplied.
@@ -49,6 +83,16 @@ type Repository interface {
 
 // ProjectTransaction operates on the project locked by WithLockedProject.
 type ProjectTransaction interface {
+	CreatePublication(ctx context.Context, publisherID string, pages []PublicationSelection) (Publication, error)
+	RevokePublication(ctx context.Context, publicationID string) error
+
+	FindUpload(ctx context.Context, userID, key string) (ArtifactRecord, error)
+	SelectStorage(ctx context.Context, storageID string) (StorageConnection, error)
+	PublishArtifactVersion(ctx context.Context, draft ArtifactVersionDraft) (Artifact, error)
+	MoveArtifact(ctx context.Context, previous ArtifactRecord, storageID, objectKey string) (Artifact, error)
+	AttachmentTargetsExist(ctx context.Context, pageID, artifactID string) (bool, error)
+	AttachArtifact(ctx context.Context, pageID, artifactID string) error
+
 	MemberRole(ctx context.Context, userID string) (acl.ProjectRole, error)
 	CreatePage(ctx context.Context, draft PageDraft) (Page, error)
 	PageRevision(ctx context.Context, pageID string) (int64, error)

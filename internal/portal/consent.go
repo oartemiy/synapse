@@ -28,8 +28,8 @@ func renderConsent(w http.ResponseWriter, pending *provider.AuthRequest, session
 }
 
 func (p *handler) consent(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
+	session, ok := p.requireFormWrite(w, r)
+	if !ok {
 		return
 	}
 	browser := p.cookie(r, "browser")

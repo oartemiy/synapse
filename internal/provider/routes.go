@@ -2,13 +2,13 @@ package provider
 
 import "net/http"
 
-func (p *Provider) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /.well-known/openid-configuration", p.Discover)
-	mux.Handle("GET /keys", p)
-	mux.HandleFunc("POST /oauth/token", p.Exchange)
-	mux.Handle("GET /userinfo", p)
-	mux.Handle("POST /userinfo", p)
-	mux.Handle("POST /revoke", p)
-	mux.Handle("POST /oauth/introspect", p)
-	mux.Handle("GET /ready", p)
+func (p *Provider) Register(mount func(string, http.Handler)) {
+	mount("GET /.well-known/openid-configuration", http.HandlerFunc(p.Discover))
+	mount("GET /keys", p)
+	mount("POST /oauth/token", http.HandlerFunc(p.Exchange))
+	mount("GET /userinfo", p)
+	mount("POST /userinfo", p)
+	mount("POST /revoke", p)
+	mount("POST /oauth/introspect", p)
+	mount("GET /ready", p)
 }

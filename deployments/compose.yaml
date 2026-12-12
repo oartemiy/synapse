@@ -13,6 +13,44 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+  minio:
+    image: synapse-minio-source:2025-10-15
+    build:
+      context: .
+      dockerfile: Dockerfile.minio
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: synapse-admin
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}"
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  minio-init:
+    image: synapse-minio-source:2025-10-15
+    pull_policy: never
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set demo http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null
+        mc mb --ignore-existing demo/synapse-artifacts
+        mc admin policy create demo synapse-artifacts /policy.json
+        mc admin user add demo "$$SYNAPSE_MINIO_ACCESS_KEY" "$$SYNAPSE_MINIO_SECRET_KEY"
+        mc admin policy attach demo synapse-artifacts --user "$$SYNAPSE_MINIO_ACCESS_KEY" ||
+          mc admin user info demo "$$SYNAPSE_MINIO_ACCESS_KEY" | grep -Fx 'PolicyName: synapse-artifacts'
+    environment:
+      MINIO_ROOT_USER: synapse-admin
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}"
+      SYNAPSE_MINIO_ACCESS_KEY: synapse-portal
+      SYNAPSE_MINIO_SECRET_KEY: "${SYNAPSE_MINIO_SECRET_KEY:?set SYNAPSE_MINIO_SECRET_KEY}"
+    volumes:
+      - ./minio-artifacts-policy.json:/policy.json:ro
+    depends_on:
+      minio:
+        condition: service_healthy
   portal:
     build:
       context: ..
@@ -22,12 +60,20 @@ services:
       SYNAPSE_ISSUER: http://portal.localhost:8080
       SYNAPSE_LISTEN: ":8080"
       SYNAPSE_SESSION_TTL: 8h
+      SYNAPSE_LOCAL_STORAGES: '{"local":"/var/lib/synapse/artifacts"}'
+      SYNAPSE_S3_STORAGES: >-
+        {"s3":{"endpoint":"http://minio:9000","bucket":"synapse-artifacts",
+               "access_key_env":"SYNAPSE_MINIO_ACCESS_KEY","secret_key_env":"SYNAPSE_MINIO_SECRET_KEY"}}
+      SYNAPSE_MINIO_ACCESS_KEY: synapse-portal
+      SYNAPSE_MINIO_SECRET_KEY: "${SYNAPSE_MINIO_SECRET_KEY:?set SYNAPSE_MINIO_SECRET_KEY}"
       SYNAPSE_HUB_URL: http://hub.localhost:8000/hub/home
       SYNAPSE_HUB_LOGOUT_URL: http://hub.localhost:8000/hub/logout
       SYNAPSE_OIDC_CLIENTS: >-
         [{"id":"jupyterhub","secret_env":"JUPYTERHUB_CLIENT_SECRET","redirect_uris":["http://hub.localhost:8000/hub/oauth_callback"]},
          {"id":"synapse-local-mcp","mcp":true,"redirect_uris":["http://127.0.0.1:8765/callback"]}]
       JUPYTERHUB_CLIENT_SECRET: "${JUPYTERHUB_CLIENT_SECRET:?set JUPYTERHUB_CLIENT_SECRET}"
+    volumes:
+      - artifacts:/var/lib/synapse/artifacts
     ports:
       - "127.0.0.1:8080:8080"
     networks:
@@ -36,6 +82,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
   hub:
     build:
       context: .
@@ -60,4 +108,6 @@ services:
 
 volumes:
   postgres18:
+  artifacts:
+  minio:
   hub:

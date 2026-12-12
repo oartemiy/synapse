@@ -8,8 +8,8 @@ import (
 )
 
 func (p *handler) inviteAPI(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	var input struct {
@@ -41,8 +41,8 @@ func (p *handler) listInvitationsAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) acceptInvitationAPI(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	if _, err := p.projects.AcceptInvitation(r.Context(), session.Principal(), r.PathValue("invitation")); err != nil {
@@ -72,8 +72,8 @@ func (p *handler) projectsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) createProjectForm(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
+	session, ok := p.requireFormWrite(w, r)
+	if !ok {
 		return
 	}
 	project, err := p.projects.Create(r.Context(), session.Principal(), r.PostForm.Get("name"))
@@ -85,8 +85,8 @@ func (p *handler) createProjectForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) inviteForm(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
+	session, ok := p.requireFormWrite(w, r)
+	if !ok {
 		return
 	}
 	invitation, err := p.projects.Invite(r.Context(), session.Principal(), r.PathValue("project"), r.PostForm.Get("username"), "")
@@ -98,8 +98,8 @@ func (p *handler) inviteForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) acceptInvitationForm(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !parseForm(w, r) || !p.checkCSRF(w, r, r.PostForm.Get("csrf")) {
+	session, ok := p.requireFormWrite(w, r)
+	if !ok {
 		return
 	}
 	projectID, err := p.projects.AcceptInvitation(r.Context(), session.Principal(), r.PathValue("invitation"))

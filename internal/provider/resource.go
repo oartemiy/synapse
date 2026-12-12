@@ -78,10 +78,6 @@ func (p *Provider) exchangeResourceCode(w http.ResponseWriter, r *http.Request) 
 		op.RequestError(w, r, err, nil)
 		return
 	}
-	if err := p.store.DeleteAuthRequest(ctx, request.GetID()); err != nil {
-		op.RequestError(w, r, oidc.ErrServerError(), nil)
-		return
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 	oidchttp.MarshalJSON(w, &oidc.AccessTokenResponse{
@@ -128,15 +124,17 @@ func (p *Provider) ResourceGrant(ctx context.Context, bearer, resource string) (
 	if !ok || id == "" || subject == "" {
 		return ResourceGrant{}, ErrInvalidResourceToken
 	}
-	grant, err := p.store.repository.ResourceToken(ctx, id, resource)
+	token, err := p.store.accessToken(ctx, id, subject)
 	if errors.Is(err, ErrNotFound) {
 		return ResourceGrant{}, ErrInvalidResourceToken
 	}
 	if err != nil {
 		return ResourceGrant{}, err
 	}
-	if grant.Actor.ID != subject || !p.store.clients[grant.ClientID].MCP {
+	if token.Resource != resource || !p.store.clients[token.ClientID].MCP {
 		return ResourceGrant{}, ErrInvalidResourceToken
 	}
-	return grant, nil
+	return ResourceGrant{
+		Actor: token.User.Principal(), ClientID: token.ClientID, Scopes: token.Scopes, Expiration: token.ExpiresAt,
+	}, nil
 }

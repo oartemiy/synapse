@@ -3,6 +3,7 @@ package portal
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/oartemiy/synapse/internal/projects"
@@ -28,7 +29,12 @@ func (p *handler) readPage(w http.ResponseWriter, r *http.Request) {
 		projectError(w, err)
 		return
 	}
-	page(w, http.StatusOK, "projectPage", result)
+	attachments, err := p.attachmentView(w, r, session.Principal(), result)
+	if err != nil {
+		artifactError(w, r, err)
+		return
+	}
+	page(w, http.StatusOK, "projectPage", pageDetail{PageAccess: result, pageAttachments: attachments})
 }
 
 func (p *handler) newPage(w http.ResponseWriter, r *http.Request) {
@@ -114,8 +120,7 @@ func (p *handler) updatePageForm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) readPageForm(w http.ResponseWriter, r *http.Request) (pageFormView, bool) {
-	if err := r.ParseForm(); err != nil {
-		pageBodyError(w, err)
+	if !parseForm(w, r) {
 		return pageFormView{}, false
 	}
 	csrf := r.PostForm.Get("csrf")
@@ -142,5 +147,5 @@ func (p *handler) readPageForm(w http.ResponseWriter, r *http.Request) (pageForm
 }
 
 func redirectToPage(w http.ResponseWriter, r *http.Request, projectID, pageID string) {
-	http.Redirect(w, r, "/projects/"+projectID+"/pages/"+pageID, http.StatusSeeOther)
+	http.Redirect(w, r, "/projects/"+url.PathEscape(projectID)+"/pages/"+url.PathEscape(pageID), http.StatusSeeOther)
 }

@@ -19,7 +19,11 @@ const (
 type browserKey struct{}
 
 func WithBrowser(r *http.Request, token string) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), browserKey{}, identity.Digest(token)))
+	var id string
+	if token != "" {
+		id = identity.Digest(token)
+	}
+	return r.WithContext(context.WithValue(r.Context(), browserKey{}, id))
 }
 
 func browserID(ctx context.Context) string {

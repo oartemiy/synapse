@@ -22,10 +22,11 @@ type browserAuthorization interface {
 }
 
 type handler struct {
-	cfg      config.Config
-	ids      *identity.Service
-	members  members.Creator
-	projects *projects.Service
-	oidc     browserAuthorization
-	secure   bool
+	cfg            config.Config
+	ids            *identity.Service
+	members        members.Creator
+	projects       *projects.Service
+	oidc           browserAuthorization
+	secure         bool
+	artifactWrites chan struct{}
 }

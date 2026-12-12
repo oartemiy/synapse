@@ -4,6 +4,7 @@
 <body>
 <main>
 <h1>Sign in to Synapse</h1>
+<p><a href="/publications">Public catalog</a></p>
 {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
 <form method="post" action="/login">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -91,7 +92,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Projects · Synapse</title></head>
 <body>
 <main>
-<p><a href="/">Profile</a></p>
+<p><a href="/">Profile</a> · <a href="/publications">Public catalog</a></p>
 <h1>Projects</h1>
 <form method="post" action="/projects">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -129,6 +130,9 @@
 <main>
 <p><a href="/projects">Projects</a></p>
 <h1>{{.Project.Name}}</h1>
+<p><a href="/projects/{{.Project.ID}}/artifacts">Artifacts</a></p>
+{{if .CanPublish}}<p><a href="/projects/{{.Project.ID}}/publications/new">Publish snapshot</a></p>{{end}}
+{{if .CanRevokePublication}}<p><a href="/projects/{{.Project.ID}}/publications">Manage publications</a></p>{{end}}
 <section>
 <h2>Pages</h2>
 {{if .CanEdit}}<p><a href="/projects/{{.Project.ID}}/pages/new">Create page</a></p>{{end}}
@@ -160,6 +164,22 @@
 {{if .CanEdit}}<p><a href="/projects/{{.ProjectID}}/pages/{{.ID}}/edit">Edit page</a></p>{{end}}
 <pre>
 {{.Content}}</pre>
+<section aria-labelledby="attachments-heading">
+<h2 id="attachments-heading">Attachments</h2>
+{{template "artifactList" .Attachments}}
+{{if .Next}}<p><a href="{{.Next}}">More attachments</a></p>{{end}}
+{{if .Choices}}
+<form method="post" action="/projects/{{.ProjectID}}/pages/{{.ID}}/attachments">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label for="project-artifact">Project artifact</label>
+  <select id="project-artifact" name="artifact_id" required>
+    {{range .Choices}}<option value="{{.ID}}">{{.Filename}} ({{.SizeBytes}} bytes)</option>{{end}}
+  </select>
+  <button type="submit">Attach file</button>
+</form>
+{{if .NextChoices}}<p><a href="{{.NextChoices}}">More files to attach</a></p>{{end}}
+{{end}}
+</section>
 </main>
 </body>
 </html>{{end}}
@@ -197,6 +217,208 @@
   <button type="submit">Save page</button>
 </form>
 {{end}}
+</main>
+</body>
+</html>{{end}}
+
+
+{{define "artifactList"}}
+{{if .}}<ul>
+{{range .}}<li><span><a href="{{.DownloadURL}}">{{.Filename}}</a> ({{.SizeBytes}} bytes)</span>
+  <a href="{{.HistoryURL}}" aria-label="Versions for {{.Filename}}">Versions</a>
+</li>{{end}}
+</ul>{{else}}<p>No files yet.</p>{{end}}
+{{end}}
+
+{{define "artifactUploadFields"}}
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="upload_key" value="{{.UploadKey}}">
+  <label for="artifact-storage">Storage</label>
+  <select id="artifact-storage" name="storage_id" required>
+    {{range .Storages}}
+    <option value="{{.ID}}"{{if or (eq .ID $.SelectedStorageID) (and (not $.SelectedStorageID) .IsDefault)}} selected{{end}}>{{.Label}} ({{.Class}})</option>
+    {{end}}
+  </select>
+  <label>File (up to 100 MiB) <input type="file" name="file" required></label>
+{{end}}
+
+{{define "projectArtifacts"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Artifacts · {{.Project.Name}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Project.ID}}">Back to project</a></p>
+<h1>Artifacts</h1>
+{{if .Files}}
+<ul>
+{{range .Files}}
+  <li>
+    <a href="{{.DownloadURL}}">{{.Filename}}</a> ({{.SizeBytes}} bytes){{if .StorageLabel}} · {{.StorageLabel}}{{end}}
+    <a href="{{.HistoryURL}}" aria-label="Versions for {{.Filename}}">Versions</a>
+    {{if .MoveTargets}}
+    <form method="post" action="/projects/{{.ProjectID}}/artifacts/{{.ID}}/storage">
+      <input type="hidden" name="csrf" value="{{$.Upload.CSRF}}">
+      <label for="destination-{{.ID}}">Destination for {{.Filename}}</label>
+      <select id="destination-{{.ID}}" name="storage_id" required>
+        {{range .MoveTargets}}<option value="{{.ID}}">{{.Label}} ({{.Class}})</option>{{end}}
+      </select>
+      <button type="submit">Move file</button>
+    </form>
+    {{end}}
+  </li>
+{{end}}
+</ul>
+{{else}}<p>No files yet.</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">More artifacts</a></p>{{end}}
+{{if .CanUpload}}
+{{if .Upload.Storages}}
+<form method="post" enctype="multipart/form-data" action="/projects/{{.Project.ID}}/artifacts">
+  {{template "artifactUploadFields" .Upload}}
+  <button type="submit">Upload file</button>
+</form>
+{{else}}<p>No storage is configured for this project.</p>{{end}}
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+
+{{define "artifactVersions"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Current.Filename}} · Versions</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Current.ProjectID}}/artifacts">Back to artifacts</a></p>
+<h1>Versions of {{.Current.Filename}}</h1>
+{{if .Items}}
+<ul>
+  {{range .Items}}<li>
+    <a href="{{.VersionDownloadURL}}">Download v{{.VersionNumber}}</a>
+    · {{.Filename}} ({{.SizeBytes}} bytes){{if eq .VersionID $.Current.VersionID}} · Latest{{end}}
+  </li>{{end}}
+</ul>
+{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Older versions</a></p>{{end}}
+{{if .Upload.Storages}}
+<form method="post" enctype="multipart/form-data" action="{{.Current.HistoryURL}}">
+  {{template "artifactUploadFields" .Upload}}
+  <button type="submit">Upload new version</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "publicationForm"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Publish snapshot · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a></p>
+<h1>Publish snapshot</h1>
+{{if .Pages}}
+<p>Select up to {{.MaxPages}} pages and {{.MaxFiles}} file versions. The snapshot includes the project title. File selections only apply to included pages. Future edits and uploads will leave this snapshot as published.</p>
+<form method="post" action="/projects/{{.Project.ID}}/publications">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{range .Pages}}
+  <fieldset>
+    <legend>{{.Title}}</legend>
+    <label><input type="checkbox" name="page_id" value="{{.ID}}"> Include {{.Title}}</label>
+    <a href="/projects/{{$.Project.ID}}/pages/{{.ID}}" target="_blank" rel="noopener">Review page</a> · Revision {{.Revision}}
+    <input type="hidden" name="revision_{{.ID}}" value="{{.Revision}}">
+    {{$page := .}}
+    {{if .Files}}
+    <ul>
+      {{range .Files}}
+      <li><label><input type="checkbox" name="version_{{$page.ID}}" value="{{.VersionID}}"> {{.Filename}} · v{{.VersionNumber}} · {{.SizeBytes}} bytes</label></li>
+      {{end}}
+    </ul>
+    {{end}}
+  </fieldset>
+  {{end}}
+  <p><label><input type="checkbox" name="confirm_public" value="yes" required> Anyone can read the selected pages and download the selected versions.</label></p>
+  <button type="submit">Publish snapshot</button>
+</form>
+{{else}}<p>Create a page before publishing a snapshot.</p>{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "publicationCatalog"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Public catalog · Synapse</title></head>
+<body>
+<main>
+<h1>Public catalog</h1>
+{{if .Items}}
+<ul>
+  {{range .Items}}
+  <li><a href="/publications/{{.ID}}">{{.Title}}</a> · <time datetime="{{.PublishedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.PublishedAt.UTC.Format "2 Jan 2006, 15:04 UTC"}}</time></li>
+  {{end}}
+</ul>
+{{else}}<p>No published snapshots.</p>{{end}}
+{{if .NextBefore}}<p><a href="/publications?before={{.NextBefore}}">Older snapshots</a></p>{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "publication"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/publications">Public catalog</a></p>
+<h1>{{.Title}}</h1>
+<p>Published <time datetime="{{.PublishedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.PublishedAt.UTC.Format "2 Jan 2006, 15:04 UTC"}}</time></p>
+{{range .Pages}}
+<section>
+  <h2>{{.Title}}</h2>
+  <pre>{{.Content}}</pre>
+  {{$page := .}}
+  {{if .Files}}
+  <ul>
+    {{range .Files}}
+    <li><a href="/publications/{{$.ID}}/pages/{{$page.ID}}/files/{{.VersionID}}/download">{{.Filename}} · v{{.VersionNumber}}</a> ({{.SizeBytes}} bytes)</li>
+    {{end}}
+  </ul>
+  {{end}}
+</section>
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "projectPublications"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manage publications · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a></p>
+<h1>Manage publications</h1>
+{{if .Revoked}}<p role="status">Publication revoked.</p>{{end}}
+{{if .Items}}
+<ul>
+  {{range .Items}}
+  <li>
+    {{if .RevokedAt}}{{.Title}}{{else}}<a href="/publications/{{.ID}}">{{.Title}}</a>{{end}}
+    · Published <time datetime="{{.PublishedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.PublishedAt.UTC.Format "2 Jan 2006, 15:04:05 UTC"}}</time>
+    {{if .RevokedAt}}
+    · Revoked <time datetime="{{.RevokedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.RevokedAt.UTC.Format "2 Jan 2006, 15:04:05 UTC"}}</time>
+    {{else}}
+    <details>
+      <summary>Revoke publication</summary>
+      <p>The public page and its download links will stop working.</p>
+      <form method="post" action="/projects/{{$.Project.ID}}/publications/{{.ID}}/revoke">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button type="submit">Revoke snapshot</button>
+      </form>
+    </details>
+    {{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}<p>No publications for this project.</p>{{end}}
+{{if .NextBefore}}<p><a href="/projects/{{.Project.ID}}/publications?before={{.NextBefore}}">Older publications</a></p>{{end}}
 </main>
 </body>
 </html>{{end}}

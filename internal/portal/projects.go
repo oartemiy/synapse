@@ -48,13 +48,15 @@ func (p *handler) projectPage(w http.ResponseWriter, r *http.Request) {
 	page(w, http.StatusOK, "project", projectView{
 		CSRF: p.browser(w, r), Project: listing.Project, Pages: listing.Pages,
 		CanEdit: listing.CanEdit, Invited: r.URL.Query().Get("invited") == "1",
-		CanInvite: acl.CanAccessProject(actor, listing.OwnerID, "", acl.ManageProjectMembers),
+		CanInvite:            acl.CanAccessProject(actor, listing.OwnerID, "", acl.ManageProjectMembers),
+		CanPublish:           acl.CanAccessProject(actor, listing.OwnerID, "", acl.PublishProject),
+		CanRevokePublication: acl.CanAccessProject(actor, listing.OwnerID, "", acl.RevokePublication),
 	})
 }
 
 func (p *handler) createProject(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	var input struct {
@@ -73,8 +75,8 @@ func (p *handler) createProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) updateProjectMember(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	var input struct {
@@ -103,8 +105,8 @@ func (p *handler) updateProjectMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) revokeProjectMembership(w http.ResponseWriter, r *http.Request) {
-	session, ok := p.require(w, r)
-	if !ok || !p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token")) {
+	session, ok := p.requireAPIWrite(w, r)
+	if !ok {
 		return
 	}
 	err := p.projects.RevokeMembership(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("user"))

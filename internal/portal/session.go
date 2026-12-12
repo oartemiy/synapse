@@ -71,3 +71,13 @@ func (p *handler) require(w http.ResponseWriter, r *http.Request) (identity.Sess
 	}
 	return session, true
 }
+
+func (p *handler) requireAPIWrite(w http.ResponseWriter, r *http.Request) (identity.Session, bool) {
+	session, ok := p.require(w, r)
+	return session, ok && p.checkCSRF(w, r, r.Header.Get("X-CSRF-Token"))
+}
+
+func (p *handler) requireFormWrite(w http.ResponseWriter, r *http.Request) (identity.Session, bool) {
+	session, ok := p.require(w, r)
+	return session, ok && parseForm(w, r) && p.checkCSRF(w, r, r.PostForm.Get("csrf"))
+}

@@ -40,9 +40,13 @@ FROM
 WHERE
   users.id = $1;
 
--- name: StartSession :exec
+-- name: RotateSession :exec
+WITH previous AS (
+  DELETE FROM sessions AS previous_session
+  WHERE previous_session.id = sqlc.arg(previous_id)
+)
 INSERT INTO sessions(id, user_id, expires_at)
-  VALUES ($1, $2, $3);
+  VALUES (sqlc.arg(new_id), sqlc.arg(user_id), sqlc.arg(expires_at));
 
 -- name: Session :one
 SELECT
@@ -142,11 +146,9 @@ WHERE
 
 -- name: IssueAccessToken :execrows
 WITH redeemed AS (
-  UPDATE
+  DELETE FROM
     oidc_requests r
-  SET
-    consumed = TRUE
-  FROM
+  USING
     sessions s
   WHERE
     r.id = sqlc.arg(request_id)
@@ -168,10 +170,6 @@ SELECT
 FROM
   redeemed;
 
--- name: DeleteRequest :exec
-DELETE FROM oidc_requests
-WHERE id = $1;
-
 -- name: DeclineRequest :execrows
 DELETE FROM oidc_requests
 WHERE id = $1
@@ -182,31 +180,19 @@ WHERE id = $1
 -- name: AccessToken :one
 SELECT
   s.user_id,
-  t.scopes,
-  t.client_id,
-  t.resource
-FROM
-  oidc_access_tokens t
-  JOIN sessions s ON s.id = t.session_id
-WHERE
-  t.id = $1
-  AND t.expires_at > now()
-  AND s.expires_at > now();
-
--- name: ResourceToken :one
-SELECT
-  s.user_id,
+  u.username,
   ur.role,
-  t.client_id,
   t.scopes,
+  t.client_id,
+  t.resource,
   t.expires_at
 FROM
   oidc_access_tokens t
   JOIN sessions s ON s.id = t.session_id
+  JOIN users u ON u.id = s.user_id
   JOIN user_roles ur ON ur.user_id = s.user_id
 WHERE
   t.id = $1
-  AND t.resource = $2
   AND t.expires_at > now()
   AND s.expires_at > now();
 
