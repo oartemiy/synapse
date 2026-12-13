@@ -85,13 +85,6 @@ WHERE v.project_id = sqlc.arg(project_id) AND v.artifact_id = sqlc.arg(artifact_
 ORDER BY v.version_number DESC
 LIMIT sqlc.arg(page_limit);
 
--- name: AttachmentTargetsExist :one
-SELECT EXISTS (
-    SELECT 1 FROM pages p
-    JOIN artifacts a ON a.project_id = p.project_id
-    WHERE p.project_id = sqlc.arg(project_id) AND p.id = sqlc.arg(page_id) AND a.id = sqlc.arg(artifact_id)
-);
-
 -- name: AttachArtifact :exec
 INSERT INTO page_artifacts (project_id, page_id, artifact_id)
 VALUES ($1, $2, $3)
@@ -120,7 +113,7 @@ JOIN project_storage_connections s ON (s.project_id, s.id) = (v.project_id, v.st
 WHERE s.backend_key = $1
 ORDER BY v.object_key;
 
--- name: MoveArtifact :one
+-- name: MoveArtifact :execrows
 UPDATE artifact_versions v
 SET storage_id = sqlc.arg(destination), object_key = sqlc.arg(destination_key)
 WHERE v.project_id = sqlc.arg(project_id) AND v.artifact_id = sqlc.arg(artifact_id)
@@ -129,8 +122,7 @@ WHERE v.project_id = sqlc.arg(project_id) AND v.artifact_id = sqlc.arg(artifact_
         SELECT 1 FROM artifact_versions newer
         WHERE (newer.project_id, newer.artifact_id) = (v.project_id, v.artifact_id)
             AND newer.version_number > v.version_number
-    )
-RETURNING v.*;
+    );
 
 -- name: ListArtifactPermissions :many
 SELECT m.user_id, u.username, m.role, COALESCE(ap.access, 'inherit')::text AS permission

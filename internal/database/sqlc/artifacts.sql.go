@@ -28,27 +28,6 @@ func (q *Queries) AttachArtifact(ctx context.Context, arg AttachArtifactParams) 
 	return err
 }
 
-const attachmentTargetsExist = `-- name: AttachmentTargetsExist :one
-SELECT EXISTS (
-    SELECT 1 FROM pages p
-    JOIN artifacts a ON a.project_id = p.project_id
-    WHERE p.project_id = $1 AND p.id = $2 AND a.id = $3
-)
-`
-
-type AttachmentTargetsExistParams struct {
-	ProjectID  pgtype.UUID
-	PageID     pgtype.UUID
-	ArtifactID pgtype.UUID
-}
-
-func (q *Queries) AttachmentTargetsExist(ctx context.Context, arg AttachmentTargetsExistParams) (bool, error) {
-	row := q.db.QueryRow(ctx, attachmentTargetsExist, arg.ProjectID, arg.PageID, arg.ArtifactID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const createArtifact = `-- name: CreateArtifact :one
 INSERT INTO artifacts (project_id) VALUES ($1)
 RETURNING id, project_id, created_at, display_name, description
@@ -667,7 +646,7 @@ func (q *Queries) ListStoredObjectKeys(ctx context.Context, backendKey string) (
 	return items, nil
 }
 
-const moveArtifact = `-- name: MoveArtifact :one
+const moveArtifact = `-- name: MoveArtifact :execrows
 UPDATE artifact_versions v
 SET storage_id = $1, object_key = $2
 WHERE v.project_id = $3 AND v.artifact_id = $4
@@ -677,7 +656,6 @@ WHERE v.project_id = $3 AND v.artifact_id = $4
         WHERE (newer.project_id, newer.artifact_id) = (v.project_id, v.artifact_id)
             AND newer.version_number > v.version_number
     )
-RETURNING v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint
 `
 
 type MoveArtifactParams struct {
@@ -690,8 +668,8 @@ type MoveArtifactParams struct {
 	SourceKey      string
 }
 
-func (q *Queries) MoveArtifact(ctx context.Context, arg MoveArtifactParams) (ArtifactVersion, error) {
-	row := q.db.QueryRow(ctx, moveArtifact,
+func (q *Queries) MoveArtifact(ctx context.Context, arg MoveArtifactParams) (int64, error) {
+	result, err := q.db.Exec(ctx, moveArtifact,
 		arg.Destination,
 		arg.DestinationKey,
 		arg.ProjectID,
@@ -700,23 +678,10 @@ func (q *Queries) MoveArtifact(ctx context.Context, arg MoveArtifactParams) (Art
 		arg.Source,
 		arg.SourceKey,
 	)
-	var i ArtifactVersion
-	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.ArtifactID,
-		&i.VersionNumber,
-		&i.StorageID,
-		&i.ObjectKey,
-		&i.Filename,
-		&i.SizeBytes,
-		&i.Sha256,
-		&i.CreatedBy,
-		&i.CreatedAt,
-		&i.UploadKey,
-		&i.RequestFingerprint,
-	)
-	return i, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resetArtifactPermission = `-- name: ResetArtifactPermission :exec

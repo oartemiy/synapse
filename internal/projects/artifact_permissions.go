@@ -48,19 +48,21 @@ func (s *Service) withLockedArtifact(ctx context.Context, actor acl.Principal, p
 }
 
 func (s *Service) ArtifactPermissions(ctx context.Context, actor acl.Principal, projectID, artifactID string) ([]ArtifactPermission, error) {
-	var items []ArtifactPermission
-	err := s.withLockedArtifact(ctx, actor, projectID, artifactID, func(tx ProjectTransaction, _ ArtifactRelationship, rights acl.FileRights) error {
-		if !rights.Manage {
-			return ErrForbidden
-		}
-		var err error
-		items, err = tx.ListFilePermissions(ctx, artifactID)
-		for i := range items {
-			items[i].Effective = acl.MemberFileAccess(items[i].Role, items[i].Access)
-		}
-		return err
-	})
-	return items, err
+	_, rights, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
+	if err != nil {
+		return nil, err
+	}
+	if !rights.Manage {
+		return nil, ErrForbidden
+	}
+	items, err := s.repository.ListFilePermissions(ctx, projectID, artifactID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].Effective = acl.MemberFileAccess(items[i].Role, items[i].Access)
+	}
+	return items, nil
 }
 
 func (s *Service) SetArtifactPermission(ctx context.Context, actor acl.Principal, projectID, artifactID, userID string, access acl.FileAccess) error {
@@ -93,21 +95,37 @@ func (s *Service) UpdateArtifact(ctx context.Context, actor acl.Principal, proje
 		if !rights.Edit {
 			return ErrForbidden
 		}
-		if patch.DisplayName == nil && patch.Description == nil {
-			return ErrInvalidArtifact
+		var err error
+		updated, err = patch.apply(file.Artifact)
+		if err != nil {
+			return err
 		}
-		if patch.DisplayName != nil {
-			file.DisplayName = strings.TrimSpace(*patch.DisplayName)
-		}
-		if patch.Description != nil {
-			file.Description = *patch.Description
-		}
-		if !utf8.ValidString(file.DisplayName) || utf8.RuneCountInString(file.DisplayName) > 255 || strings.IndexFunc(file.DisplayName, unicode.IsControl) >= 0 ||
-			!utf8.ValidString(file.Description) || utf8.RuneCountInString(file.Description) > 4000 || strings.ContainsRune(file.Description, 0) {
-			return ErrInvalidArtifact
-		}
-		updated = file.Artifact
-		return tx.UpdateArtifactDetails(ctx, artifactID, file.DisplayName, file.Description)
+		return tx.UpdateArtifactDetails(ctx, artifactID, updated.DisplayName, updated.Description)
 	})
-	return updated, err
+	if err != nil {
+		return Artifact{}, err
+	}
+	return updated, nil
+}
+
+// Omitted fields keep the value read under the project lock. Empty strings clear it.
+func (patch ArtifactPatch) apply(file Artifact) (Artifact, error) {
+	if patch.DisplayName == nil && patch.Description == nil {
+		return Artifact{}, ErrInvalidArtifact
+	}
+	if patch.DisplayName != nil {
+		name := strings.TrimSpace(*patch.DisplayName)
+		if !utf8.ValidString(name) || utf8.RuneCountInString(name) > 255 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return Artifact{}, ErrInvalidArtifact
+		}
+		file.DisplayName = name
+	}
+	if patch.Description != nil {
+		text := *patch.Description
+		if !utf8.ValidString(text) || utf8.RuneCountInString(text) > 4000 || strings.ContainsRune(text, 0) {
+			return Artifact{}, ErrInvalidArtifact
+		}
+		file.Description = text
+	}
+	return file, nil
 }

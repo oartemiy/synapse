@@ -57,7 +57,7 @@ func (p *handler) artifactsPage(w http.ResponseWriter, r *http.Request) {
 		Project: project, CanUpload: list.CanUpload,
 		Next: artifactPageURL("/projects/"+project.ID+"/artifacts", "cursor", list.NextCursor),
 	}
-	if list.CanUpload || list.CanMove {
+	if list.CanUpload {
 		view.Upload.Storages, err = p.projects.ListStorages(r.Context(), actor, projectID)
 		if err != nil {
 			artifactError(w, r, err)

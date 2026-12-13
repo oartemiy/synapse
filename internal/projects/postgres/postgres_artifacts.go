@@ -120,16 +120,16 @@ func (r *postgresRepository) ListArtifactRecords(
 }
 
 func (r *postgresRepository) ArtifactRelationship(ctx context.Context, projectID, artifactID, versionID, userID string) (projects.ArtifactRelationship, error) {
-	return getArtifactRelationship(ctx, r.queries, projectID, artifactID, versionID, userID)
+	return getArtifactRelationship(ctx, r.queries, database.ParseID(projectID), artifactID, versionID, userID)
 }
 
-func getArtifactRelationship(ctx context.Context, queries *db.Queries, projectID, artifactID, versionID, userID string) (projects.ArtifactRelationship, error) {
+func getArtifactRelationship(ctx context.Context, queries *db.Queries, projectID pgtype.UUID, artifactID, versionID, userID string) (projects.ArtifactRelationship, error) {
 	version := database.ParseID(versionID)
 	if versionID != "" && !version.Valid {
 		return projects.ArtifactRelationship{}, projects.ErrNotFound
 	}
 	row, err := queries.GetArtifactRelationship(ctx, db.GetArtifactRelationshipParams{
-		ProjectID: database.ParseID(projectID), ArtifactID: database.ParseID(artifactID), VersionID: version, UserID: database.ParseID(userID),
+		ProjectID: projectID, ArtifactID: database.ParseID(artifactID), VersionID: version, UserID: database.ParseID(userID),
 	})
 	if err != nil {
 		return projects.ArtifactRelationship{}, lookupError(err)
@@ -147,7 +147,7 @@ func (r *postgresRepository) ListArtifactVersions(
 	var items []projects.Artifact
 	err := r.readArtifactSnapshot(ctx, func(queries *db.Queries) error {
 		var err error
-		current, err = getArtifactRelationship(ctx, queries, projectID, artifactID, "", userID)
+		current, err = getArtifactRelationship(ctx, queries, database.ParseID(projectID), artifactID, "", userID)
 		if err != nil {
 			return err
 		}
@@ -216,36 +216,32 @@ func (tx *projectTransaction) PublishArtifactVersion(ctx context.Context, draft 
 	return artifactMetadata(&row.ArtifactVersion, row.Artifact), nil
 }
 
-func (tx *projectTransaction) AttachmentTargetsExist(ctx context.Context, pageID, artifactID string) (bool, error) {
-	return tx.queries.AttachmentTargetsExist(ctx, db.AttachmentTargetsExistParams{
-		ProjectID: tx.projectID, PageID: database.ParseID(pageID), ArtifactID: database.ParseID(artifactID),
-	})
-}
-
 func (tx *projectTransaction) AttachArtifact(ctx context.Context, pageID, artifactID string) error {
 	return tx.queries.AttachArtifact(ctx, db.AttachArtifactParams{
 		ProjectID: tx.projectID, PageID: database.ParseID(pageID), ArtifactID: database.ParseID(artifactID),
 	})
 }
 
-func (tx *projectTransaction) MoveArtifact(ctx context.Context, previous projects.ArtifactRecord, storageID, objectKey string) (projects.Artifact, error) {
-	row, err := tx.queries.MoveArtifact(ctx, db.MoveArtifactParams{
+func (tx *projectTransaction) MoveArtifact(ctx context.Context, previous projects.ArtifactRecord, storageID, objectKey string) error {
+	count, err := tx.queries.MoveArtifact(ctx, db.MoveArtifactParams{
 		ProjectID: tx.projectID, ArtifactID: database.ParseID(previous.ID), VersionID: database.ParseID(previous.VersionID),
 		Source: database.ParseID(previous.StorageID), SourceKey: previous.ObjectKey,
 		Destination: database.ParseID(storageID), DestinationKey: objectKey,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return projects.Artifact{}, projects.ErrMoveConflict
+	if err == nil && count == 0 {
+		return projects.ErrMoveConflict
 	}
-	return artifactMetadata(&row, db.Artifact{CreatedAt: database.Timestamp(previous.CreatedAt), DisplayName: previous.DisplayName, Description: previous.Description}), err
+	return err
 }
 
 func (tx *projectTransaction) CurrentArtifact(ctx context.Context, artifactID, userID string) (projects.ArtifactRelationship, error) {
-	return getArtifactRelationship(ctx, tx.queries, database.FormatID(tx.projectID), artifactID, "", userID)
+	return getArtifactRelationship(ctx, tx.queries, tx.projectID, artifactID, "", userID)
 }
 
-func (tx *projectTransaction) ListFilePermissions(ctx context.Context, artifactID string) ([]projects.ArtifactPermission, error) {
-	rows, err := tx.queries.ListArtifactPermissions(ctx, db.ListArtifactPermissionsParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID)})
+func (r *postgresRepository) ListFilePermissions(ctx context.Context, projectID, artifactID string) ([]projects.ArtifactPermission, error) {
+	rows, err := r.queries.ListArtifactPermissions(ctx, db.ListArtifactPermissionsParams{
+		ProjectID: database.ParseID(projectID), ArtifactID: database.ParseID(artifactID),
+	})
 	if err != nil {
 		return nil, err
 	}

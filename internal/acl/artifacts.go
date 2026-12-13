@@ -31,6 +31,11 @@ type FileRights struct {
 	Read, Edit, Manage, ChooseStorage, Move, Attach bool
 }
 
+// A member with an individual edit grant can upload to the default storage.
+func (rights FileRights) CanUploadVersion(explicitStorage bool) bool {
+	return rights.Edit && (!explicitStorage || rights.ChooseStorage)
+}
+
 func ArtifactRights(actor Principal, ownerID string, role ProjectRole, rule FileAccess) FileRights {
 	if !CanAccessProject(actor, ownerID, role, ReadArtifact) {
 		return FileRights{}

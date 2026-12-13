@@ -210,33 +210,13 @@ func TestPermissionAndRevocation(t *testing.T) {
 		t.Run(first, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			project, page := f.project(t, owner, "Concurrent access", map[identity.User]acl.ProjectRole{member: acl.Viewer})
+			project, _ := f.project(t, owner, "Concurrent access", map[identity.User]acl.ProjectRole{member: acl.Viewer})
 			f.connect(t, project.ID, "local", "hot", true)
 			file, _, err := f.service.UploadArtifact(ctx, owner.Principal(), project.ID, projects.ArtifactUpload{
 				Key: identity.RandomToken()[:32], Filename: "check.txt", Content: strings.NewReader("text"),
 			})
 			if err != nil {
 				t.Fatal(err)
-			}
-			if err := f.service.AttachArtifact(ctx, owner.Principal(), project.ID, page.ID, file.ID); err != nil {
-				t.Fatal(err)
-			}
-			for _, role := range []acl.ProjectRole{acl.Editor, acl.Viewer} {
-				if err := f.service.UpdateMemberRole(ctx, owner.Principal(), project.ID, member.ID, role); err != nil {
-					t.Fatal(err)
-				}
-				for _, rule := range []acl.FileAccess{acl.View, acl.Edit, acl.Deny, acl.Inherit} {
-					if err := f.service.SetArtifactPermission(ctx, owner.Principal(), project.ID, file.ID, member.ID, rule); err != nil {
-						t.Fatal(err)
-					}
-					want := acl.ArtifactRights(member.Principal(), owner.ID, role, rule)
-					for _, id := range []string{"", page.ID} {
-						_, items, err := f.repo.ListArtifactRecords(ctx, project.ID, id, member.ID, projects.Cursor{}, 1)
-						if err != nil || (len(items) > 0) != want.Read || (len(items) > 0 && items[0].Rule != rule) {
-							t.Fatalf("SQL visibility for %s/%s: %+v, %v", role, rule, items, err)
-						}
-					}
-				}
 			}
 			held := heldProjectTransaction{Repository: f.repo, ready: make(chan error, 1), release: make(chan struct{})}
 			grant := func(s *projects.Service) error {
@@ -274,5 +254,49 @@ func TestPermissionAndRevocation(t *testing.T) {
 				t.Fatalf("orphan file rules: %d, %v", count, err)
 			}
 		})
+	}
+}
+
+func TestArtifactListMatchesACL(t *testing.T) {
+	f := newArtifactFixture(t)
+	owner, _ := f.account(t, "list_owner")
+	member, _ := f.account(t, "list_reader")
+	ctx := t.Context()
+	project, page := f.project(t, owner, "List permissions", map[identity.User]acl.ProjectRole{member: acl.Viewer})
+	f.connect(t, project.ID, "local", "hot", true)
+	file, _, err := f.service.UploadArtifact(ctx, owner.Principal(), project.ID, projects.ArtifactUpload{
+		Key: identity.RandomToken()[:32], Filename: "check.txt", Content: strings.NewReader("text"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.AttachArtifact(ctx, owner.Principal(), project.ID, page.ID, file.ID); err != nil {
+		t.Fatal(err)
+	}
+	// An owner opening the permissions panel must not wait for unrelated writes.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := f.repo.WithLockedProject(ctx, project.ID, func(_ projects.LockedProject, _ projects.ProjectTransaction) error {
+		_, err := f.service.ArtifactPermissions(ctx, owner.Principal(), project.ID, file.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []acl.ProjectRole{acl.Editor, acl.Viewer} {
+		if err := f.service.UpdateMemberRole(ctx, owner.Principal(), project.ID, member.ID, role); err != nil {
+			t.Fatal(err)
+		}
+		for _, rule := range []acl.FileAccess{acl.View, acl.Edit, acl.Deny, acl.Inherit} {
+			if err := f.service.SetArtifactPermission(ctx, owner.Principal(), project.ID, file.ID, member.ID, rule); err != nil {
+				t.Fatal(err)
+			}
+			want := acl.ArtifactRights(member.Principal(), owner.ID, role, rule)
+			for _, id := range []string{"", page.ID} {
+				_, items, err := f.repo.ListArtifactRecords(ctx, project.ID, id, member.ID, projects.Cursor{}, 1)
+				if err != nil || (len(items) > 0) != want.Read || (len(items) > 0 && items[0].Rule != rule) {
+					t.Fatalf("SQL visibility for %s/%s: %+v, %v", role, rule, items, err)
+				}
+			}
+		}
 	}
 }

@@ -41,12 +41,11 @@ func (s *Service) UploadArtifact(ctx context.Context, actor acl.Principal, proje
 }
 
 func (s *Service) AppendArtifactVersion(ctx context.Context, actor acl.Principal, projectID, artifactID string, upload ArtifactUpload) (Artifact, bool, error) {
-	current, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
+	current, rights, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
 	if err != nil {
 		return Artifact{}, false, err
 	}
-	rights := current.rights(actor)
-	if !rights.Edit || (!rights.ChooseStorage && upload.StorageID != "") {
+	if !rights.CanUploadVersion(upload.StorageID != "") {
 		return Artifact{}, false, ErrForbidden
 	}
 	return s.saveArtifactUpload(ctx, actor, projectID, current.ID, upload)
@@ -128,9 +127,7 @@ func (s *Service) publishUpload(ctx context.Context, actor acl.Principal, projec
 					return err
 				}
 			}
-			sameTarget := (draft.ArtifactID == "" && previous.VersionNumber == 1) ||
-				(previous.ID == draft.ArtifactID && previous.VersionNumber > 1)
-			if !sameTarget || !bytes.Equal(previous.Fingerprint, draft.Fingerprint) {
+			if !draft.matches(previous) {
 				return ErrUploadConflict
 			}
 			result, replay = previous.Artifact, true
@@ -164,6 +161,16 @@ func (s *Service) publishUpload(ctx context.Context, actor acl.Principal, projec
 	return result, replay, nil
 }
 
+func (draft *ArtifactVersionDraft) matches(previous ArtifactRecord) bool {
+	if !bytes.Equal(previous.Fingerprint, draft.Fingerprint) {
+		return false
+	}
+	if draft.ArtifactID == "" {
+		return previous.VersionNumber == 1
+	}
+	return previous.ID == draft.ArtifactID && previous.VersionNumber > 1
+}
+
 func checkVersionWrite(ctx context.Context, tx ProjectTransaction, actor acl.Principal, artifactID string, explicitStorage bool) error {
 	file, err := tx.CurrentArtifact(ctx, artifactID, actor.ID)
 	if err != nil {
@@ -173,7 +180,7 @@ func checkVersionWrite(ctx context.Context, tx ProjectTransaction, actor acl.Pri
 	if !rights.Read {
 		return ErrNotFound
 	}
-	if !rights.Edit || (!rights.ChooseStorage && explicitStorage) {
+	if !rights.CanUploadVersion(explicitStorage) {
 		return ErrForbidden
 	}
 	return nil

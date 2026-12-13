@@ -9,11 +9,11 @@ import (
 )
 
 func (s *Service) MoveArtifact(ctx context.Context, actor acl.Principal, projectID, artifactID, storageID string) (Artifact, error) {
-	record, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
+	record, rights, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
 	if err != nil {
 		return Artifact{}, err
 	}
-	if !record.rights(actor).Move {
+	if !rights.Move {
 		return Artifact{}, ErrForbidden
 	}
 	if !compactID.MatchString(storageID) {
@@ -54,11 +54,14 @@ func (s *Service) MoveArtifact(ctx context.Context, actor acl.Principal, project
 		if err := target.checkConnection(ctx, tx); err != nil {
 			return err
 		}
-		var err error
-		moved, err = tx.MoveArtifact(ctx, record.ArtifactRecord, connection.ID, target.key)
-		moved.DisplayName, moved.Description = current.DisplayName, current.Description
-		target.keep = err == nil
-		return err
+		// Compare with the source we copied, but return the metadata seen under the lock.
+		if err := tx.MoveArtifact(ctx, record.ArtifactRecord, connection.ID, target.key); err != nil {
+			return err
+		}
+		target.keep = true
+		moved = current.Artifact
+		moved.StorageID = connection.ID
+		return nil
 	})
 	if err != nil {
 		return Artifact{}, err

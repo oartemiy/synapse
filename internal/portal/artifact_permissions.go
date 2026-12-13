@@ -5,6 +5,7 @@ import (
 	"net/url"
 
 	"github.com/oartemiy/synapse/internal/acl"
+	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/projects"
 )
 
@@ -21,38 +22,46 @@ func (p *handler) filePermissions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
-func (p *handler) changeFilePermission(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Access acl.FileAccess `json:"access"`
-	}
-	var actor acl.Principal
+// POST is reserved for browser forms. API writes use the CSRF header.
+func (p *handler) requireArtifactWrite(w http.ResponseWriter, r *http.Request) (identity.Session, bool) {
 	if r.Method == http.MethodPost {
-		session, ok := p.requireFormWrite(w, r)
-		if !ok {
-			return
+		return p.requireFormWrite(w, r)
+	}
+	return p.requireAPIWrite(w, r)
+}
+
+func readPermission(w http.ResponseWriter, r *http.Request) (acl.FileAccess, bool) {
+	switch r.Method {
+	case http.MethodPost:
+		return acl.FileAccess(r.PostForm.Get("access")), true
+	case http.MethodDelete:
+		return acl.Inherit, true
+	case http.MethodPut:
+		var input struct {
+			Access acl.FileAccess `json:"access"`
 		}
-		actor = session.Principal()
-		input.Access = acl.FileAccess(r.PostForm.Get("access"))
-	} else {
-		session, ok := p.requireAPIWrite(w, r)
-		if !ok {
-			return
+		if !readJSON(w, r, &input) {
+			return "", false
 		}
-		actor = session.Principal()
-		if r.Method == http.MethodDelete {
-			input.Access = acl.Inherit
-		} else {
-			if !readJSON(w, r, &input) {
-				return
-			}
-			if input.Access == acl.Inherit {
-				artifactError(w, r, projects.ErrInvalidArtifact)
-				return
-			}
+		if input.Access != acl.Inherit {
+			return input.Access, true
 		}
+	}
+	artifactError(w, r, projects.ErrInvalidArtifact)
+	return "", false
+}
+
+func (p *handler) changeFilePermission(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.requireArtifactWrite(w, r)
+	if !ok {
+		return
+	}
+	access, ok := readPermission(w, r)
+	if !ok {
+		return
 	}
 	projectID, fileID := r.PathValue("project"), r.PathValue("artifact")
-	if err := p.projects.SetArtifactPermission(r.Context(), actor, projectID, fileID, r.PathValue("user"), input.Access); err != nil {
+	if err := p.projects.SetArtifactPermission(r.Context(), session.Principal(), projectID, fileID, r.PathValue("user"), access); err != nil {
 		artifactError(w, r, err)
 		return
 	}
@@ -64,24 +73,18 @@ func (p *handler) changeFilePermission(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *handler) updateArtifact(w http.ResponseWriter, r *http.Request) {
+	session, ok := p.requireArtifactWrite(w, r)
+	if !ok {
+		return
+	}
 	var patch projects.ArtifactPatch
-	var actor acl.Principal
 	if r.Method == http.MethodPost {
-		session, ok := p.requireFormWrite(w, r)
-		if !ok {
-			return
-		}
-		actor = session.Principal()
 		name, description := r.PostForm.Get("display_name"), r.PostForm.Get("description")
 		patch.DisplayName, patch.Description = &name, &description
-	} else {
-		session, ok := p.requireAPIWrite(w, r)
-		if !ok || !readJSON(w, r, &patch) {
-			return
-		}
-		actor = session.Principal()
+	} else if !readJSON(w, r, &patch) {
+		return
 	}
-	file, err := p.projects.UpdateArtifact(r.Context(), actor, r.PathValue("project"), r.PathValue("artifact"), patch)
+	file, err := p.projects.UpdateArtifact(r.Context(), session.Principal(), r.PathValue("project"), r.PathValue("artifact"), patch)
 	if err != nil {
 		artifactError(w, r, err)
 		return

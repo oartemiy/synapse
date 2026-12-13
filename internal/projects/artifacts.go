@@ -90,7 +90,6 @@ type ArtifactList struct {
 	Items      []Artifact `json:"items"`
 	NextCursor *string    `json:"next_cursor"`
 	CanUpload  bool       `json:"-"`
-	CanMove    bool       `json:"-"`
 	CanAttach  bool       `json:"-"`
 }
 
@@ -142,7 +141,6 @@ func (s *Service) ListArtifacts(ctx context.Context, actor acl.Principal, projec
 	}
 	result := ArtifactList{
 		CanUpload: acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.UploadArtifact),
-		CanMove:   acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.MoveArtifact),
 		CanAttach: acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.AttachArtifact),
 	}
 	if len(rows) > int(count) {
@@ -179,12 +177,8 @@ func (s *Service) ListStorages(ctx context.Context, actor acl.Principal, project
 
 func (s *Service) AttachArtifact(ctx context.Context, actor acl.Principal, projectID, pageID, artifactID string) error {
 	return s.withLockedArtifact(ctx, actor, projectID, artifactID, func(tx ProjectTransaction, _ ArtifactRelationship, rights acl.FileRights) error {
-		valid, err := tx.AttachmentTargetsExist(ctx, pageID, artifactID)
-		if err != nil {
+		if _, err := tx.PageRevision(ctx, pageID); err != nil {
 			return err
-		}
-		if !valid {
-			return ErrNotFound
 		}
 		if !rights.Attach {
 			return ErrForbidden
@@ -198,7 +192,7 @@ func (s *Service) OpenArtifact(ctx context.Context, actor acl.Principal, project
 }
 
 func (s *Service) OpenArtifactVersion(ctx context.Context, actor acl.Principal, projectID, artifactID, versionID string) (Artifact, io.ReadCloser, error) {
-	record, err := s.artifactAccess(ctx, actor, projectID, artifactID, versionID)
+	record, _, err := s.artifactAccess(ctx, actor, projectID, artifactID, versionID)
 	if err != nil {
 		return Artifact{}, nil, err
 	}
@@ -209,15 +203,16 @@ func (s *Service) OpenArtifactVersion(ctx context.Context, actor acl.Principal, 
 	return record.Artifact, content, nil
 }
 
-func (s *Service) artifactAccess(ctx context.Context, actor acl.Principal, projectID, artifactID, versionID string) (ArtifactRelationship, error) {
+func (s *Service) artifactAccess(ctx context.Context, actor acl.Principal, projectID, artifactID, versionID string) (ArtifactRelationship, acl.FileRights, error) {
 	record, err := s.repository.ArtifactRelationship(ctx, projectID, artifactID, versionID, actor.ID)
 	if err != nil {
-		return ArtifactRelationship{}, err
+		return ArtifactRelationship{}, acl.FileRights{}, err
 	}
-	if !record.rights(actor).Read {
-		return ArtifactRelationship{}, ErrNotFound
+	rights := record.rights(actor)
+	if !rights.Read {
+		return ArtifactRelationship{}, acl.FileRights{}, ErrNotFound
 	}
-	return record, nil
+	return record, rights, nil
 }
 
 func (s *Service) openArtifactContent(ctx context.Context, backendKey, objectKey string, expectedSize int64) (io.ReadCloser, error) {

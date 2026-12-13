@@ -61,6 +61,7 @@ type Repository interface {
 	GetPublishedFile(ctx context.Context, publicationID, pageID, versionID string) (PublishedFileLocation, error)
 
 	StorageConnections(ctx context.Context, projectID, userID string) (ProjectRelationship, []StorageConnection, error)
+	ListFilePermissions(ctx context.Context, projectID, artifactID string) ([]ArtifactPermission, error)
 	ListArtifactRecords(ctx context.Context, projectID, pageID, userID string, before Cursor, limit int32) (ProjectRelationship, []ArtifactItem, error)
 	ArtifactRelationship(ctx context.Context, projectID, artifactID, versionID, userID string) (ArtifactRelationship, error)
 	ListArtifactVersions(ctx context.Context, projectID, artifactID, userID string, before int64, limit int32) (ArtifactRelationship, []Artifact, error)
@@ -85,7 +86,6 @@ type Repository interface {
 // ProjectTransaction operates on the project locked by WithLockedProject.
 type ProjectTransaction interface {
 	CurrentArtifact(ctx context.Context, artifactID, userID string) (ArtifactRelationship, error)
-	ListFilePermissions(ctx context.Context, artifactID string) ([]ArtifactPermission, error)
 	SetFilePermission(ctx context.Context, artifactID, userID string, access acl.FileAccess) error
 	UpdateArtifactDetails(ctx context.Context, artifactID, name, description string) error
 	CreatePublication(ctx context.Context, publisherID string, pages []PublicationSelection) (Publication, error)
@@ -94,8 +94,7 @@ type ProjectTransaction interface {
 	FindUpload(ctx context.Context, userID, key string) (ArtifactRecord, error)
 	SelectStorage(ctx context.Context, storageID string) (StorageConnection, error)
 	PublishArtifactVersion(ctx context.Context, draft ArtifactVersionDraft) (Artifact, error)
-	MoveArtifact(ctx context.Context, previous ArtifactRecord, storageID, objectKey string) (Artifact, error)
-	AttachmentTargetsExist(ctx context.Context, pageID, artifactID string) (bool, error)
+	MoveArtifact(ctx context.Context, previous ArtifactRecord, storageID, objectKey string) error
 	AttachArtifact(ctx context.Context, pageID, artifactID string) error
 
 	MemberRole(ctx context.Context, userID string) (acl.ProjectRole, error)
