@@ -16,9 +16,18 @@ type ActivePublication struct {
 }
 
 type Artifact struct {
-	ID        pgtype.UUID
-	ProjectID pgtype.UUID
-	CreatedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	ProjectID   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+	DisplayName string
+	Description string
+}
+
+type ArtifactPermission struct {
+	ProjectID  pgtype.UUID
+	ArtifactID pgtype.UUID
+	UserID     pgtype.UUID
+	Access     string
 }
 
 type ArtifactVersion struct {

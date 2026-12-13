@@ -28,7 +28,7 @@ func TestAccountMigration(t *testing.T) {
 			user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 			role text NOT NULL CHECK (role IN ('admin', 'member'))
 		);
-		INSERT INTO goose_db_version (version_id, is_applied) SELECT generate_series(2, 7), true`); err != nil {
+		INSERT INTO goose_db_version (version_id, is_applied) SELECT generate_series(3, 7), true`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -78,6 +78,12 @@ func TestAccountMigration(t *testing.T) {
 	assertSubject(adminBrowser, adminToken, formerAdmin)
 	assertSubject(memberBrowser, memberToken, formerMember)
 
+	// Fixtures use current service queries. Remove the new, empty fields and rules
+	// to reproduce the actual legacy schema before exercising the upgrade.
+	if _, err := pool.Exec(ctx, `DROP TABLE artifact_permissions;
+		ALTER TABLE artifacts DROP COLUMN display_name, DROP COLUMN description`); err != nil {
+		t.Fatal(err)
+	}
 	// Compare every persisted row, including password hashes and key material,
 	// without printing their values if the migration changes anything.
 	tables := []string{"users", "sessions", "oidc_keys", "oidc_requests", "oidc_access_tokens", "projects",
@@ -86,6 +92,9 @@ func TestAccountMigration(t *testing.T) {
 	digest := func(pool *pgxpool.Pool, table string) string {
 		t.Helper()
 		query := "SELECT md5(COALESCE(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r))::text, '[]')) FROM " + pgx.Identifier{table}.Sanitize() + " r"
+		if table == "artifacts" {
+			query = "SELECT md5(jsonb_agg(to_jsonb(r) ORDER BY id)::text) FROM (SELECT id, project_id, created_at FROM artifacts) r"
+		}
 		var result string
 		if err := pool.QueryRow(ctx, query).Scan(&result); err != nil {
 			t.Fatalf("snapshot %s: %v", table, err)
@@ -115,8 +124,8 @@ func TestAccountMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var upgraded bool
-	if err := restarted.QueryRow(ctx, "SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 1 FROM goose_db_version").Scan(&upgraded); err != nil || !upgraded {
-		t.Fatalf("expected schema version 1 without user_roles: %v", err)
+	if err := restarted.QueryRow(ctx, "SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 2 FROM goose_db_version").Scan(&upgraded); err != nil || !upgraded {
+		t.Fatalf("expected schema version 2 without user_roles: %v", err)
 	}
 	for _, table := range tables {
 		if digest(restarted, table) != snapshots[table] {

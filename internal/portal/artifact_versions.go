@@ -2,13 +2,18 @@ package portal
 
 import (
 	"net/http"
+
+	"github.com/oartemiy/synapse/internal/projects"
 )
 
 type artifactVersionsView struct {
-	Current artifactLink
-	Items   []artifactLink
-	Upload  artifactUploadFields
-	Next    string
+	Current     artifactLink
+	CanEdit     bool
+	CanManage   bool
+	Permissions []projects.ArtifactPermission
+	Items       []artifactLink
+	Upload      artifactUploadFields
+	Next        string
 }
 
 func (p *handler) listArtifactVersions(w http.ResponseWriter, r *http.Request) {
@@ -45,14 +50,24 @@ func (p *handler) artifactVersionsPage(w http.ResponseWriter, r *http.Request) {
 	if result.NextBefore != "" {
 		view.Next = artifactPageURL(view.Current.HistoryURL, "before", &result.NextBefore)
 	}
-	if result.CanUpload {
+	view.CanEdit, view.CanManage = result.Rights.Edit, result.Rights.Manage
+	if view.CanManage {
+		view.Permissions, err = p.projects.ArtifactPermissions(ctx, actor, projectID, result.Current.ID)
+		if err != nil {
+			artifactError(w, r, err)
+			return
+		}
+	}
+	if result.Rights.ChooseStorage {
 		view.Upload.Storages, err = p.projects.ListStorages(ctx, actor, projectID)
 		if err != nil {
 			artifactError(w, r, err)
 			return
 		}
-		view.Upload.CSRF, view.Upload.UploadKey = p.browser(w, r), newUploadKey()
 		view.Upload.SelectedStorageID = result.Current.StorageID
+	}
+	if view.CanEdit {
+		view.Upload.CSRF, view.Upload.UploadKey = p.browser(w, r), newUploadKey()
 	}
 	page(w, http.StatusOK, "artifactVersions", view)
 }

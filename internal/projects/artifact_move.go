@@ -13,7 +13,7 @@ func (s *Service) MoveArtifact(ctx context.Context, actor acl.Principal, project
 	if err != nil {
 		return Artifact{}, err
 	}
-	if !acl.CanAccessProject(actor, record.OwnerID, record.Role, acl.MoveArtifact) {
+	if !record.rights(actor).Move {
 		return Artifact{}, ErrForbidden
 	}
 	if !compactID.MatchString(storageID) {
@@ -47,8 +47,8 @@ func (s *Service) MoveArtifact(ctx context.Context, actor acl.Principal, project
 	}
 
 	var moved Artifact
-	err = s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadArtifact, acl.MoveArtifact, func(tx ProjectTransaction, canMove bool) error {
-		if !canMove {
+	err = s.withLockedArtifact(ctx, actor, projectID, artifactID, func(tx ProjectTransaction, current ArtifactRelationship, rights acl.FileRights) error {
+		if !rights.Move {
 			return ErrForbidden
 		}
 		if err := target.checkConnection(ctx, tx); err != nil {
@@ -56,6 +56,7 @@ func (s *Service) MoveArtifact(ctx context.Context, actor acl.Principal, project
 		}
 		var err error
 		moved, err = tx.MoveArtifact(ctx, record.ArtifactRecord, connection.ID, target.key)
+		moved.DisplayName, moved.Description = current.DisplayName, current.Description
 		target.keep = err == nil
 		return err
 	})

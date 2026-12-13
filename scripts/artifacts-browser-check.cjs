@@ -241,6 +241,58 @@ async function checkPublicationRevocation(owner, editor, anonymous, projectURL, 
   console.log('OK owner revoked the public snapshot and pinned file, private access remained and revocation survived restart');
 }
 
+async function checkFilePermissions(owner, editor, viewer, editorName, viewerName, detail, directURL) {
+  const history = directURL.replace('/api/projects/', '/projects/').replace(/\/download$/, '/versions');
+  const title = 'Результаты ' + suffix;
+  const setAccess = async (user, rule) => {
+    const field = owner.getByRole('combobox', { name: 'Access for ' + user, exact: true });
+    await field.selectOption(rule);
+    await Promise.all([
+      owner.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/permissions/') && r.status() === 303),
+      field.locator('xpath=ancestor::form').getByRole('button', { name: 'Save access' }).click(),
+    ]);
+    await owner.waitForLoadState();
+    assert.equal(await field.inputValue(), rule);
+  };
+  assert.equal((await owner.goto(history)).status(), 200);
+  assert.equal(await owner.locator('select[name=access]').count(), 2);
+  await setAccess(viewerName, 'edit');
+  await setAccess(editorName, 'view');
+  await editor.goto(history);
+  assert.equal(await editor.getByRole('button', { name: 'Upload new version' }).count(), 0);
+  await viewer.goto(history);
+  assert.equal(await viewer.locator('select[name=storage_id]').count(), 0);
+  await viewer.getByLabel('Display name').fill(title);
+  await viewer.getByLabel('Description').fill('Series 1');
+  await viewer.getByRole('button', { name: 'Save details' }).click();
+  await viewer.getByRole('heading', { name: 'Versions of ' + title }).waitFor();
+  await viewer.getByLabel('File (up to 100 MiB)').setInputFiles({
+    name: filename, mimeType: 'text/csv', buffer: newerData,
+  });
+  await viewer.getByRole('button', { name: 'Upload new version' }).click();
+  await viewer.getByRole('link', { name: 'Download v2' }).waitFor();
+  const old = await download(viewer, data, 'Download v1');
+  await setAccess(editorName, 'deny');
+  await restartPortal(owner);
+  assert.equal((await editor.goto(detail)).status(), 200);
+  assert.equal(await editor.getByText(title).count(), 0);
+  assert.equal((await editor.request.head(directURL)).status(), 404);
+  assert.equal((await editor.request.get(old)).status(), 404);
+  assert.equal((await editor.goto(history)).status(), 404);
+  await viewer.goto(detail);
+  assert.equal(await download(viewer, newerData, title), directURL);
+  if (backend === 's3' && !process.env.SYNAPSE_TEST_PORTAL_BINARY) verifyMinIO(directURL, newerData);
+  await owner.reload();
+  assert.equal(await owner.getByRole('combobox', { name: 'Access for ' + editorName }).inputValue(), 'deny');
+  await setAccess(editorName, 'inherit');
+  await setAccess(viewerName, 'inherit');
+  assert.equal((await editor.goto(history)).status(), 200);
+  await editor.getByRole('button', { name: 'Upload new version' }).waitFor();
+  assert.equal((await viewer.goto(history)).status(), 200);
+  assert.equal(await viewer.getByRole('button', { name: 'Save details' }).count(), 0);
+  console.log('OK file permissions, metadata, default storage, old versions and inheritance after restart');
+}
+
 async function run() {
   const channel = process.env.SYNAPSE_BROWSER_CHANNEL;
   const browser = await chromium.launch(channel ? { channel } : {});
@@ -301,6 +353,10 @@ async function run() {
     if (moveBetweenBackends) {
       await moveFile(editor, viewer, projectID, detail, directURL, secondBackend);
       await moveFile(editor, viewer, projectID, detail, directURL, backend);
+    }
+    if (process.env.SYNAPSE_TEST_FILE_PERMISSIONS === '1') {
+      await checkFilePermissions(owner, editor, viewer, editorName, viewerName, detail, directURL);
+      return;
     }
     const oldVersionURL = testVersions ? await checkVersions(editor, viewer, detail, directURL) : '';
     const anonymous = testPublication ? await browser.newPage({ acceptDownloads: true }) : null;

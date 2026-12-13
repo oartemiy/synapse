@@ -65,8 +65,8 @@ func TestSchemaMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 1 || applied[0].Source.Version != 1 {
-		t.Fatalf("expected only the initial schema migration, applied %v", applied)
+	if len(applied) != 2 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 {
+		t.Fatalf("expected baseline and file permissions migrations, applied %v", applied)
 	}
 	assertGeneratedIdentity()
 

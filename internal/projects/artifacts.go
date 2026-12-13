@@ -47,6 +47,9 @@ type StorageConnection struct {
 }
 
 type Artifact struct {
+	DisplayName      string    `json:"display_name"`
+	Description      string    `json:"description"`
+	CanMove          bool      `json:"-"`
 	VersionID        string    `json:"version_id"`
 	VersionNumber    int64     `json:"version_number"`
 	VersionCreatedAt time.Time `json:"version_created_at"`
@@ -56,6 +59,13 @@ type Artifact struct {
 	Filename         string    `json:"filename"`
 	SizeBytes        int64     `json:"size_bytes"`
 	CreatedAt        time.Time `json:"created_at"`
+}
+
+func (a Artifact) Label() string {
+	if a.DisplayName != "" {
+		return a.DisplayName
+	}
+	return a.Filename
 }
 
 type ArtifactRecord struct {
@@ -71,6 +81,7 @@ type Cursor struct {
 }
 
 type ArtifactItem struct {
+	Rule acl.FileAccess
 	Artifact
 	Cursor Cursor
 }
@@ -142,6 +153,11 @@ func (s *Service) ListArtifacts(ctx context.Context, actor acl.Principal, projec
 	}
 	result.Items = make([]Artifact, 0, len(rows))
 	for i := range rows {
+		rights := acl.ArtifactRights(actor, project.OwnerID, project.Role, rows[i].Rule)
+		if !rights.Read {
+			return ArtifactList{}, ErrNotFound
+		}
+		rows[i].CanMove = rights.Move
 		result.Items = append(result.Items, rows[i].Artifact)
 	}
 	return result, nil
@@ -162,7 +178,7 @@ func (s *Service) ListStorages(ctx context.Context, actor acl.Principal, project
 }
 
 func (s *Service) AttachArtifact(ctx context.Context, actor acl.Principal, projectID, pageID, artifactID string) error {
-	return s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadArtifact, acl.AttachArtifact, func(tx ProjectTransaction, canAttach bool) error {
+	return s.withLockedArtifact(ctx, actor, projectID, artifactID, func(tx ProjectTransaction, _ ArtifactRelationship, rights acl.FileRights) error {
 		valid, err := tx.AttachmentTargetsExist(ctx, pageID, artifactID)
 		if err != nil {
 			return err
@@ -170,7 +186,7 @@ func (s *Service) AttachArtifact(ctx context.Context, actor acl.Principal, proje
 		if !valid {
 			return ErrNotFound
 		}
-		if !canAttach {
+		if !rights.Attach {
 			return ErrForbidden
 		}
 		return tx.AttachArtifact(ctx, pageID, artifactID)
@@ -198,7 +214,7 @@ func (s *Service) artifactAccess(ctx context.Context, actor acl.Principal, proje
 	if err != nil {
 		return ArtifactRelationship{}, err
 	}
-	if !acl.CanAccessProject(actor, record.OwnerID, record.Role, acl.ReadArtifact) {
+	if !record.rights(actor).Read {
 		return ArtifactRelationship{}, ErrNotFound
 	}
 	return record, nil

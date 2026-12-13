@@ -71,7 +71,7 @@ func (p *handler) artifactsPage(w http.ResponseWriter, r *http.Request) {
 		for _, storage := range view.Upload.Storages {
 			if storage.ID == item.StorageID {
 				file.StorageLabel = storage.Label
-			} else if list.CanMove {
+			} else if item.CanMove {
 				file.MoveTargets = append(file.MoveTargets, storage)
 			}
 		}

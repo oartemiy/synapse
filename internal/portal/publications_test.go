@@ -131,6 +131,19 @@ func TestProjectPublication(t *testing.T) {
 	}
 	download(anonymous)
 
+	if err := f.service.SetArtifactPermission(ctx, owner.Principal(), project.ID, first.ID, viewer.ID, acl.Deny); err != nil {
+		t.Fatal(err)
+	}
+	get(viewerBrowser, second.VersionDownloadURL, http.StatusNotFound)
+	download(viewerBrowser)
+	privateLabel := "Private file label"
+	if _, err := f.service.UpdateArtifact(ctx, owner.Principal(), project.ID, first.ID, projects.ArtifactPatch{DisplayName: &privateLabel}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(get(anonymous, publicPath, http.StatusOK).Body.String(), privateLabel) {
+		t.Fatal("snapshot exposed updated metadata")
+	}
+
 	// Reject a cross-project version even if a caller bypasses the service.
 	_, err = f.pool.Exec(ctx, `INSERT INTO publication_files (project_id, publication_id, page_id, version_id)
 		VALUES ($1, $2, $3, $4)`, project.ID, publication.ID, publishedPage.ID, foreign.VersionID)

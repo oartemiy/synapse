@@ -11,7 +11,7 @@ type ArtifactHistory struct {
 	Current    Artifact
 	Items      []Artifact
 	NextBefore string
-	CanUpload  bool
+	Rights     acl.FileRights
 }
 
 func (s *Service) ListArtifactVersions(ctx context.Context, actor acl.Principal, projectID, artifactID, limit, before string) (ArtifactHistory, error) {
@@ -30,12 +30,13 @@ func (s *Service) ListArtifactVersions(ctx context.Context, actor acl.Principal,
 	if err != nil {
 		return ArtifactHistory{}, err
 	}
-	if !acl.CanAccessProject(actor, current.OwnerID, current.Role, acl.ReadArtifact) {
+	rights := current.rights(actor)
+	if !rights.Read {
 		return ArtifactHistory{}, ErrNotFound
 	}
 	history := ArtifactHistory{
 		Current: current.Artifact, Items: items,
-		CanUpload: acl.CanAccessProject(actor, current.OwnerID, current.Role, acl.UploadArtifact),
+		Rights: rights,
 	}
 	if len(items) > int(count) {
 		history.Items = items[:count]

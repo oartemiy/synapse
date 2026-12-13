@@ -17,7 +17,7 @@ VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
 -- name: GetUpload :one
-SELECT sqlc.embed(v), a.created_at AS artifact_created_at
+SELECT sqlc.embed(v), sqlc.embed(a)
 FROM artifact_versions v
 JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
 WHERE v.project_id = $1 AND v.created_by = $2 AND v.upload_key = $3;
@@ -41,26 +41,29 @@ WITH version AS (
     WHERE a.project_id = sqlc.arg(project_id) AND a.id = sqlc.arg(artifact_id)
     RETURNING *
 )
-SELECT sqlc.embed(v), a.created_at AS artifact_created_at
+SELECT sqlc.embed(v), sqlc.embed(a)
 FROM version v
 JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id);
 
 -- name: ListArtifacts :many
-SELECT sqlc.embed(v), a.created_at AS artifact_created_at
+SELECT sqlc.embed(v), sqlc.embed(a), COALESCE(ap.access, 'inherit')::text AS permission
 FROM artifacts a
+LEFT JOIN artifact_permissions ap ON (ap.project_id, ap.artifact_id, ap.user_id) = (a.project_id, a.id, sqlc.arg(user_id))
 JOIN LATERAL (
     SELECT v.* FROM artifact_versions v
     WHERE (v.project_id, v.artifact_id) = (a.project_id, a.id)
     ORDER BY v.version_number DESC LIMIT 1
 ) v ON true
 WHERE a.project_id = sqlc.arg(project_id)
+    AND ap.access IS DISTINCT FROM 'deny'
     AND (sqlc.narg(before_id)::uuid IS NULL OR (a.created_at, a.id) < (sqlc.narg(before_time)::timestamptz, sqlc.narg(before_id)::uuid))
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: GetArtifactRelationship :one
-SELECT sqlc.embed(v), a.created_at AS artifact_created_at, s.backend_key, p.owner_id, COALESCE(m.role, '')::text AS role
+SELECT sqlc.embed(v), sqlc.embed(a), COALESCE(ap.access, 'inherit')::text AS permission, s.backend_key, p.owner_id, COALESCE(m.role, '')::text AS role
 FROM artifacts a
+LEFT JOIN artifact_permissions ap ON (ap.project_id, ap.artifact_id, ap.user_id) = (a.project_id, a.id, sqlc.arg(user_id))
 JOIN LATERAL (
     SELECT v.* FROM artifact_versions v
     WHERE (v.project_id, v.artifact_id) = (a.project_id, a.id)
@@ -74,7 +77,7 @@ WHERE a.project_id = sqlc.arg(project_id) AND a.id = sqlc.arg(artifact_id)
     AND (p.owner_id = sqlc.arg(user_id) OR m.user_id IS NOT NULL);
 
 -- name: ListArtifactVersions :many
-SELECT sqlc.embed(v), a.created_at AS artifact_created_at
+SELECT sqlc.embed(v), sqlc.embed(a)
 FROM artifact_versions v
 JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
 WHERE v.project_id = sqlc.arg(project_id) AND v.artifact_id = sqlc.arg(artifact_id)
@@ -95,15 +98,17 @@ VALUES ($1, $2, $3)
 ON CONFLICT DO NOTHING;
 
 -- name: ListPageArtifacts :many
-SELECT sqlc.embed(v), a.created_at AS artifact_created_at, pa.attached_at
+SELECT sqlc.embed(v), sqlc.embed(a), COALESCE(ap.access, 'inherit')::text AS permission, pa.attached_at
 FROM page_artifacts pa
 JOIN artifacts a ON (a.project_id, a.id) = (pa.project_id, pa.artifact_id)
+LEFT JOIN artifact_permissions ap ON (ap.project_id, ap.artifact_id, ap.user_id) = (a.project_id, a.id, sqlc.arg(user_id))
 JOIN LATERAL (
     SELECT v.* FROM artifact_versions v
     WHERE (v.project_id, v.artifact_id) = (a.project_id, a.id)
     ORDER BY v.version_number DESC LIMIT 1
 ) v ON true
 WHERE pa.project_id = sqlc.arg(project_id) AND pa.page_id = sqlc.arg(page_id)
+    AND ap.access IS DISTINCT FROM 'deny'
     AND (sqlc.narg(before_id)::uuid IS NULL OR (pa.attached_at, pa.artifact_id) < (sqlc.narg(before_time)::timestamptz, sqlc.narg(before_id)::uuid))
 ORDER BY pa.attached_at DESC, pa.artifact_id DESC
 LIMIT sqlc.arg(page_limit);
@@ -126,3 +131,23 @@ WHERE v.project_id = sqlc.arg(project_id) AND v.artifact_id = sqlc.arg(artifact_
             AND newer.version_number > v.version_number
     )
 RETURNING v.*;
+
+-- name: ListArtifactPermissions :many
+SELECT m.user_id, u.username, m.role, COALESCE(ap.access, 'inherit')::text AS permission
+FROM project_memberships m JOIN users u ON u.id = m.user_id
+LEFT JOIN artifact_permissions ap
+    ON (ap.project_id, ap.user_id, ap.artifact_id) = (m.project_id, m.user_id, sqlc.arg(artifact_id))
+WHERE m.project_id = sqlc.arg(project_id)
+ORDER BY u.username;
+
+-- name: SetArtifactPermission :exec
+INSERT INTO artifact_permissions (project_id, artifact_id, user_id, access)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (project_id, artifact_id, user_id) DO UPDATE SET access = excluded.access;
+
+-- name: ResetArtifactPermission :exec
+DELETE FROM artifact_permissions WHERE project_id = $1 AND artifact_id = $2 AND user_id = $3;
+
+-- name: UpdateArtifactDetails :exec
+UPDATE artifacts SET display_name = $3, description = $4
+WHERE project_id = $1 AND id = $2;

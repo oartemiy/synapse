@@ -37,6 +37,7 @@ type ArtifactVersionDraft struct {
 }
 
 type ArtifactRelationship struct {
+	Rule acl.FileAccess
 	ArtifactRecord
 	OwnerID    string
 	Role       acl.ProjectRole
@@ -83,6 +84,10 @@ type Repository interface {
 
 // ProjectTransaction operates on the project locked by WithLockedProject.
 type ProjectTransaction interface {
+	CurrentArtifact(ctx context.Context, artifactID, userID string) (ArtifactRelationship, error)
+	ListFilePermissions(ctx context.Context, artifactID string) ([]ArtifactPermission, error)
+	SetFilePermission(ctx context.Context, artifactID, userID string, access acl.FileAccess) error
+	UpdateArtifactDetails(ctx context.Context, artifactID, name, description string) error
 	CreatePublication(ctx context.Context, publisherID string, pages []PublicationSelection) (Publication, error)
 	RevokePublication(ctx context.Context, publicationID string) error
 

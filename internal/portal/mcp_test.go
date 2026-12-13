@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
+	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/identity"
@@ -24,6 +25,7 @@ import (
 	"github.com/oartemiy/synapse/internal/projects"
 	projectpostgres "github.com/oartemiy/synapse/internal/projects/postgres"
 	"github.com/oartemiy/synapse/internal/provider"
+	"github.com/oartemiy/synapse/internal/storage"
 )
 
 const (
@@ -92,7 +94,7 @@ func TestMCPProjects(t *testing.T) {
 	ownerAccount := account("owner")
 	readerAccount := account("reader")
 	outsiderAccount := account("outsider")
-	service := projects.NewWithRepository(projectpostgres.NewRepository(pool))
+	service := projects.NewWithStorage(projectpostgres.NewRepository(pool), map[string]projects.BlobStore{"local": storage.NewLocal(t.TempDir())})
 	shared, err := service.Create(t.Context(), ownerAccount.Principal(), "Shared research")
 	if err != nil {
 		t.Fatal(err)
@@ -367,10 +369,26 @@ func TestMCPProjects(t *testing.T) {
 	}
 	assertList(reader, readerToken, shared.ID)
 	assertList(reader, projectsOnly, shared.ID)
+	artifactFixture{pool: pool}.connect(t, shared.ID, "local", "hot", true)
+	hidden, _, err := service.UploadArtifact(t.Context(), ownerAccount.Principal(), shared.ID, projects.ArtifactUpload{
+		Key: identity.RandomToken()[:32], Filename: "confidential.csv", Content: strings.NewReader("confidential"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AttachArtifact(t.Context(), ownerAccount.Principal(), shared.ID, sharedPage.ID, hidden.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SetArtifactPermission(t.Context(), ownerAccount.Principal(), shared.ID, hidden.ID, readerAccount.ID, acl.Deny); err != nil {
+		t.Fatal(err)
+	}
 	rest := decode[projects.Page](t, restPage(reader, shared.ID, sharedPage.ID, http.StatusOK))
 	for _, token := range []string{readerToken, pagesOnly} {
 		response := callPage(token, sharedPage.ID)
 		status(t, response, http.StatusOK)
+		if strings.Contains(response.Body.String(), hidden.ID) || strings.Contains(response.Body.String(), hidden.Filename) {
+			t.Fatal("MCP exposed a hidden attachment")
+		}
 		mcp := decode[pageResponse](t, response)
 		if mcp.Error != nil || mcp.Result.IsError || mcp.Result.Structured == nil ||
 			rest != sharedPage || *mcp.Result.Structured != rest {

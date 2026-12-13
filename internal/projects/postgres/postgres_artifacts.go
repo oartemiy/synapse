@@ -19,18 +19,18 @@ func fromStorage(row db.ProjectStorageConnection) projects.StorageConnection {
 	}
 }
 
-func artifactMetadata(row *db.ArtifactVersion, createdAt pgtype.Timestamptz) projects.Artifact {
+func artifactMetadata(row *db.ArtifactVersion, a db.Artifact) projects.Artifact {
 	return projects.Artifact{
 		ID: database.FormatID(row.ArtifactID), ProjectID: database.FormatID(row.ProjectID),
 		VersionID: database.FormatID(row.ID), VersionNumber: row.VersionNumber, VersionCreatedAt: row.CreatedAt.Time,
 		StorageID: database.FormatID(row.StorageID), Filename: row.Filename, SizeBytes: row.SizeBytes,
-		CreatedAt: createdAt.Time,
+		CreatedAt: a.CreatedAt.Time, DisplayName: a.DisplayName, Description: a.Description,
 	}
 }
 
-func fromArtifactVersion(row *db.ArtifactVersion, createdAt pgtype.Timestamptz) projects.ArtifactRecord {
+func fromArtifactVersion(row *db.ArtifactVersion, a db.Artifact) projects.ArtifactRecord {
 	return projects.ArtifactRecord{
-		Artifact: artifactMetadata(row, createdAt), ObjectKey: row.ObjectKey,
+		Artifact: artifactMetadata(row, a), ObjectKey: row.ObjectKey,
 		Checksum: row.Sha256, Fingerprint: row.RequestFingerprint,
 	}
 }
@@ -91,28 +91,28 @@ func (r *postgresRepository) ListArtifactRecords(
 	rel, err := r.readArtifactProject(ctx, projectID, pageID, userID, func(q *db.Queries) error {
 		if pageID != "" {
 			rows, err := q.ListPageArtifacts(ctx, db.ListPageArtifactsParams{
-				ProjectID: project, PageID: database.ParseID(pageID), BeforeID: beforeID, BeforeTime: beforeTime, PageLimit: limit,
+				ProjectID: project, PageID: database.ParseID(pageID), UserID: database.ParseID(userID), BeforeID: beforeID, BeforeTime: beforeTime, PageLimit: limit,
 			})
 			if err != nil {
 				return err
 			}
 			for i := range rows {
 				row := &rows[i]
-				a := artifactMetadata(&row.ArtifactVersion, row.ArtifactCreatedAt)
-				items = append(items, projects.ArtifactItem{Artifact: a, Cursor: projects.Cursor{ID: a.ID, Time: row.AttachedAt.Time}})
+				a := artifactMetadata(&row.ArtifactVersion, row.Artifact)
+				items = append(items, projects.ArtifactItem{Artifact: a, Rule: acl.FileAccess(row.Permission), Cursor: projects.Cursor{ID: a.ID, Time: row.AttachedAt.Time}})
 			}
 			return nil
 		}
 		rows, err := q.ListArtifacts(ctx, db.ListArtifactsParams{
-			ProjectID: project, BeforeID: beforeID, BeforeTime: beforeTime, PageLimit: limit,
+			ProjectID: project, UserID: database.ParseID(userID), BeforeID: beforeID, BeforeTime: beforeTime, PageLimit: limit,
 		})
 		if err != nil {
 			return err
 		}
 		for i := range rows {
 			row := &rows[i]
-			a := artifactMetadata(&row.ArtifactVersion, row.ArtifactCreatedAt)
-			items = append(items, projects.ArtifactItem{Artifact: a, Cursor: projects.Cursor{ID: a.ID, Time: a.CreatedAt}})
+			a := artifactMetadata(&row.ArtifactVersion, row.Artifact)
+			items = append(items, projects.ArtifactItem{Artifact: a, Rule: acl.FileAccess(row.Permission), Cursor: projects.Cursor{ID: a.ID, Time: a.CreatedAt}})
 		}
 		return nil
 	})
@@ -135,8 +135,8 @@ func getArtifactRelationship(ctx context.Context, queries *db.Queries, projectID
 		return projects.ArtifactRelationship{}, lookupError(err)
 	}
 	return projects.ArtifactRelationship{
-		ArtifactRecord: fromArtifactVersion(&row.ArtifactVersion, row.ArtifactCreatedAt),
-		OwnerID:        database.FormatID(row.OwnerID), Role: acl.ProjectRole(row.Role), BackendKey: row.BackendKey,
+		ArtifactRecord: fromArtifactVersion(&row.ArtifactVersion, row.Artifact),
+		Rule:           acl.FileAccess(row.Permission), OwnerID: database.FormatID(row.OwnerID), Role: acl.ProjectRole(row.Role), BackendKey: row.BackendKey,
 	}, nil
 }
 
@@ -160,7 +160,7 @@ func (r *postgresRepository) ListArtifactVersions(
 		}
 		items = make([]projects.Artifact, len(rows))
 		for i := range rows {
-			items[i] = artifactMetadata(&rows[i].ArtifactVersion, rows[i].ArtifactCreatedAt)
+			items[i] = artifactMetadata(&rows[i].ArtifactVersion, rows[i].Artifact)
 		}
 		return nil
 	})
@@ -169,7 +169,7 @@ func (r *postgresRepository) ListArtifactVersions(
 
 func findUpload(ctx context.Context, q *db.Queries, projectID pgtype.UUID, userID, key string) (projects.ArtifactRecord, error) {
 	row, err := q.GetUpload(ctx, db.GetUploadParams{ProjectID: projectID, CreatedBy: database.ParseID(userID), UploadKey: database.ParseID(key)})
-	return fromArtifactVersion(&row.ArtifactVersion, row.ArtifactCreatedAt), lookupError(err)
+	return fromArtifactVersion(&row.ArtifactVersion, row.Artifact), lookupError(err)
 }
 
 func (r *postgresRepository) FindUpload(ctx context.Context, projectID, userID, key string) (projects.ArtifactRecord, error) {
@@ -213,7 +213,7 @@ func (tx *projectTransaction) PublishArtifactVersion(ctx context.Context, draft 
 	if err != nil {
 		return projects.Artifact{}, lookupError(err)
 	}
-	return artifactMetadata(&row.ArtifactVersion, row.ArtifactCreatedAt), nil
+	return artifactMetadata(&row.ArtifactVersion, row.Artifact), nil
 }
 
 func (tx *projectTransaction) AttachmentTargetsExist(ctx context.Context, pageID, artifactID string) (bool, error) {
@@ -237,5 +237,32 @@ func (tx *projectTransaction) MoveArtifact(ctx context.Context, previous project
 	if errors.Is(err, pgx.ErrNoRows) {
 		return projects.Artifact{}, projects.ErrMoveConflict
 	}
-	return artifactMetadata(&row, database.Timestamp(previous.CreatedAt)), err
+	return artifactMetadata(&row, db.Artifact{CreatedAt: database.Timestamp(previous.CreatedAt), DisplayName: previous.DisplayName, Description: previous.Description}), err
+}
+
+func (tx *projectTransaction) CurrentArtifact(ctx context.Context, artifactID, userID string) (projects.ArtifactRelationship, error) {
+	return getArtifactRelationship(ctx, tx.queries, database.FormatID(tx.projectID), artifactID, "", userID)
+}
+
+func (tx *projectTransaction) ListFilePermissions(ctx context.Context, artifactID string) ([]projects.ArtifactPermission, error) {
+	rows, err := tx.queries.ListArtifactPermissions(ctx, db.ListArtifactPermissionsParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID)})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]projects.ArtifactPermission, len(rows))
+	for i, row := range rows {
+		items[i] = projects.ArtifactPermission{UserID: database.FormatID(row.UserID), Username: row.Username, Role: acl.ProjectRole(row.Role), Access: acl.FileAccess(row.Permission)}
+	}
+	return items, nil
+}
+
+func (tx *projectTransaction) SetFilePermission(ctx context.Context, artifactID, userID string, access acl.FileAccess) error {
+	if access == acl.Inherit {
+		return tx.queries.ResetArtifactPermission(ctx, db.ResetArtifactPermissionParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID), UserID: database.ParseID(userID)})
+	}
+	return tx.queries.SetArtifactPermission(ctx, db.SetArtifactPermissionParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID), UserID: database.ParseID(userID), Access: string(access)})
+}
+
+func (tx *projectTransaction) UpdateArtifactDetails(ctx context.Context, artifactID, name, description string) error {
+	return tx.queries.UpdateArtifactDetails(ctx, db.UpdateArtifactDetailsParams{ProjectID: tx.projectID, ID: database.ParseID(artifactID), DisplayName: name, Description: description})
 }
