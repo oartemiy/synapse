@@ -8,8 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/oartemiy/synapse/internal/acl"
@@ -21,13 +19,16 @@ import (
 func TestAccountMigration(t *testing.T) {
 	ctx := t.Context()
 	pool := isolatedTestPool(t)
-	legacyDB := stdlib.OpenDB(*pool.Config().ConnConfig)
-	t.Cleanup(func() { _ = legacyDB.Close() })
-	legacyMigrations, err := goose.NewProvider(goose.DialectPostgres, legacyDB, os.DirFS("../database/migrations"))
-	if err != nil {
+	// The old version 7 schema differs only by the portal roles table.
+	if err := database.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := legacyMigrations.UpTo(ctx, 7); err != nil {
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE user_roles (
+			user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+			role text NOT NULL CHECK (role IN ('admin', 'member'))
+		);
+		INSERT INTO goose_db_version (version_id, is_applied) SELECT generate_series(2, 7), true`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -96,7 +97,11 @@ func TestAccountMigration(t *testing.T) {
 		snapshots[table] = digest(pool, table)
 	}
 
-	if err := legacyDB.Close(); err != nil {
+	upgrade, err := os.ReadFile("../../scripts/upgrade-schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(upgrade)); err != nil {
 		t.Fatal(err)
 	}
 	cfg := pool.Config()
@@ -109,9 +114,9 @@ func TestAccountMigration(t *testing.T) {
 	if err := database.Migrate(ctx, restarted); err != nil {
 		t.Fatal(err)
 	}
-	var rolesRemoved bool
-	if err := restarted.QueryRow(ctx, "SELECT to_regclass('user_roles') IS NULL").Scan(&rolesRemoved); err != nil || !rolesRemoved {
-		t.Fatalf("user_roles must be dropped: %v", err)
+	var upgraded bool
+	if err := restarted.QueryRow(ctx, "SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 1 FROM goose_db_version").Scan(&upgraded); err != nil || !upgraded {
+		t.Fatalf("expected schema version 1 without user_roles: %v", err)
 	}
 	for _, table := range tables {
 		if digest(restarted, table) != snapshots[table] {
