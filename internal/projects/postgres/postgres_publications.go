@@ -173,12 +173,12 @@ func (r *postgresRepository) ListProjectPublications(ctx context.Context, projec
 	return items, nil
 }
 
-func (tx *projectTransaction) RevokePublication(ctx context.Context, publicationID string) error {
-	found, err := tx.queries.RevokePublication(ctx, db.RevokePublicationParams{
+func (tx *projectTransaction) RevokePublication(ctx context.Context, publicationID string) (bool, error) {
+	row, err := tx.queries.RevokePublication(ctx, db.RevokePublicationParams{
 		ProjectID: tx.projectID, PublicationID: database.ParseID(publicationID),
 	})
-	if err == nil && !found.Bool {
-		return projects.ErrNotFound
+	if err == nil && !row.Found {
+		return false, projects.ErrNotFound
 	}
-	return err
+	return row.Changed, err
 }

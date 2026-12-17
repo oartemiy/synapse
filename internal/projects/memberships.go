@@ -13,7 +13,20 @@ func (s *Service) UpdateMemberRole(ctx context.Context, actor acl.Principal, pro
 		if !acl.ValidProjectRole(role) || userID == project.OwnerID {
 			return ErrInvalid
 		}
-		return tx.UpdateMemberRole(ctx, userID, role)
+		before, err := tx.MemberRole(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if before == "" {
+			return ErrNotFound
+		}
+		if before == role {
+			return nil
+		}
+		if err := tx.UpdateMemberRole(ctx, userID, role); err != nil {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.MemberRoleChanged, ActorID: actor.ID, SubjectUserID: userID, RoleBefore: before, RoleAfter: role})
 	})
 }
 
@@ -22,7 +35,11 @@ func (s *Service) RevokeMembership(ctx context.Context, actor acl.Principal, pro
 		return ErrInvalid
 	}
 	return s.withMembershipManager(ctx, actor, projectID, func(_ LockedProject, tx ProjectTransaction) error {
-		return tx.RevokeAccess(ctx, userID)
+		before, err := tx.RevokeAccess(ctx, userID)
+		if err != nil || before == "" {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.MemberRevoked, ActorID: actor.ID, SubjectUserID: userID, RoleBefore: before})
 	})
 }
 

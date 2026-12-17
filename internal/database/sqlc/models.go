@@ -21,6 +21,7 @@ type Artifact struct {
 	CreatedAt   pgtype.Timestamptz
 	DisplayName string
 	Description string
+	DeletedAt   pgtype.Timestamptz
 }
 
 type ArtifactPermission struct {
@@ -92,6 +93,25 @@ type Project struct {
 	Name      string
 	OwnerID   pgtype.UUID
 	CreatedAt pgtype.Timestamptz
+}
+
+type ProjectEvent struct {
+	ProjectID     pgtype.UUID
+	Seq           int64
+	EventID       pgtype.UUID
+	RecordedAt    pgtype.Timestamptz
+	Kind          string
+	ActorID       pgtype.UUID
+	PageID        pgtype.UUID
+	Revision      pgtype.Int8
+	ArtifactID    pgtype.UUID
+	VersionNumber pgtype.Int8
+	PublicationID pgtype.UUID
+	SubjectUserID pgtype.UUID
+	RuleBefore    pgtype.Text
+	RuleAfter     pgtype.Text
+	RoleBefore    pgtype.Text
+	RoleAfter     pgtype.Text
 }
 
 type ProjectInvitation struct {

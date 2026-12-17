@@ -30,7 +30,7 @@ func (q *Queries) AttachArtifact(ctx context.Context, arg AttachArtifactParams) 
 
 const createArtifact = `-- name: CreateArtifact :one
 INSERT INTO artifacts (project_id) VALUES ($1)
-RETURNING id, project_id, created_at, display_name, description
+RETURNING id, project_id, created_at, display_name, description, deleted_at
 `
 
 func (q *Queries) CreateArtifact(ctx context.Context, projectID pgtype.UUID) (Artifact, error) {
@@ -42,6 +42,7 @@ func (q *Queries) CreateArtifact(ctx context.Context, projectID pgtype.UUID) (Ar
 		&i.CreatedAt,
 		&i.DisplayName,
 		&i.Description,
+		&i.DeletedAt,
 	)
 	return i, err
 }
@@ -58,10 +59,10 @@ WITH version AS (
     ), 0) + 1, $1, $2, $3,
         $4, $5, $6, $7, $8
     FROM artifacts a
-    WHERE a.project_id = $9 AND a.id = $10
+    WHERE a.project_id = $9 AND a.id = $10 AND a.deleted_at IS NULL
     RETURNING id, project_id, artifact_id, version_number, storage_id, object_key, filename, size_bytes, sha256, created_by, created_at, upload_key, request_fingerprint
 )
-SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, a.deleted_at
 FROM version v
 JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
 `
@@ -117,6 +118,7 @@ func (q *Queries) CreateArtifactVersion(ctx context.Context, arg CreateArtifactV
 		&i.Artifact.CreatedAt,
 		&i.Artifact.DisplayName,
 		&i.Artifact.Description,
+		&i.Artifact.DeletedAt,
 	)
 	return i, err
 }
@@ -156,7 +158,7 @@ func (q *Queries) CreateStorageConnection(ctx context.Context, arg CreateStorage
 }
 
 const getArtifactRelationship = `-- name: GetArtifactRelationship :one
-SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, COALESCE(ap.access, 'inherit')::text AS permission, s.backend_key, p.owner_id, COALESCE(m.role, '')::text AS role
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, a.deleted_at, COALESCE(ap.access, 'inherit')::text AS permission, s.backend_key, p.owner_id, COALESCE(m.role, '')::text AS role
 FROM artifacts a
 LEFT JOIN artifact_permissions ap ON (ap.project_id, ap.artifact_id, ap.user_id) = (a.project_id, a.id, $1)
 JOIN LATERAL (
@@ -168,7 +170,7 @@ JOIN LATERAL (
 JOIN project_storage_connections s ON (s.project_id, s.id) = (v.project_id, v.storage_id)
 JOIN projects p ON p.id = a.project_id
 LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = $1
-WHERE a.project_id = $3 AND a.id = $4
+WHERE a.project_id = $3 AND a.id = $4 AND a.deleted_at IS NULL
     AND (p.owner_id = $1 OR m.user_id IS NOT NULL)
 `
 
@@ -215,11 +217,38 @@ func (q *Queries) GetArtifactRelationship(ctx context.Context, arg GetArtifactRe
 		&i.Artifact.CreatedAt,
 		&i.Artifact.DisplayName,
 		&i.Artifact.Description,
+		&i.Artifact.DeletedAt,
 		&i.Permission,
 		&i.BackendKey,
 		&i.OwnerID,
 		&i.Role,
 	)
+	return i, err
+}
+
+const getMemberFileRule = `-- name: GetMemberFileRule :one
+SELECT m.role, COALESCE(ap.access, 'inherit')::text AS permission
+FROM project_memberships m
+LEFT JOIN artifact_permissions ap ON (ap.project_id, ap.user_id, ap.artifact_id)
+    = (m.project_id, m.user_id, $1)
+WHERE m.project_id = $2 AND m.user_id = $3
+`
+
+type GetMemberFileRuleParams struct {
+	ArtifactID pgtype.UUID
+	ProjectID  pgtype.UUID
+	UserID     pgtype.UUID
+}
+
+type GetMemberFileRuleRow struct {
+	Role       string
+	Permission string
+}
+
+func (q *Queries) GetMemberFileRule(ctx context.Context, arg GetMemberFileRuleParams) (GetMemberFileRuleRow, error) {
+	row := q.db.QueryRow(ctx, getMemberFileRule, arg.ArtifactID, arg.ProjectID, arg.UserID)
+	var i GetMemberFileRuleRow
+	err := row.Scan(&i.Role, &i.Permission)
 	return i, err
 }
 
@@ -273,7 +302,7 @@ func (q *Queries) GetStorageConnection(ctx context.Context, arg GetStorageConnec
 }
 
 const getUpload = `-- name: GetUpload :one
-SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, a.deleted_at
 FROM artifact_versions v
 JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
 WHERE v.project_id = $1 AND v.created_by = $2 AND v.upload_key = $3
@@ -312,6 +341,7 @@ func (q *Queries) GetUpload(ctx context.Context, arg GetUploadParams) (GetUpload
 		&i.Artifact.CreatedAt,
 		&i.Artifact.DisplayName,
 		&i.Artifact.Description,
+		&i.Artifact.DeletedAt,
 	)
 	return i, err
 }
@@ -363,10 +393,11 @@ func (q *Queries) ListArtifactPermissions(ctx context.Context, arg ListArtifactP
 }
 
 const listArtifactVersions = `-- name: ListArtifactVersions :many
-SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, a.deleted_at
 FROM artifact_versions v
 JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
 WHERE v.project_id = $1 AND v.artifact_id = $2
+    AND a.deleted_at IS NULL
     AND ($3::bigint IS NULL OR v.version_number < $3)
 ORDER BY v.version_number DESC
 LIMIT $4
@@ -417,6 +448,7 @@ func (q *Queries) ListArtifactVersions(ctx context.Context, arg ListArtifactVers
 			&i.Artifact.CreatedAt,
 			&i.Artifact.DisplayName,
 			&i.Artifact.Description,
+			&i.Artifact.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -429,7 +461,7 @@ func (q *Queries) ListArtifactVersions(ctx context.Context, arg ListArtifactVers
 }
 
 const listArtifacts = `-- name: ListArtifacts :many
-SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, COALESCE(ap.access, 'inherit')::text AS permission
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, a.deleted_at, COALESCE(ap.access, 'inherit')::text AS permission
 FROM artifacts a
 LEFT JOIN artifact_permissions ap ON (ap.project_id, ap.artifact_id, ap.user_id) = (a.project_id, a.id, $1)
 JOIN LATERAL (
@@ -438,6 +470,7 @@ JOIN LATERAL (
     ORDER BY v.version_number DESC LIMIT 1
 ) v ON true
 WHERE a.project_id = $2
+    AND a.deleted_at IS NULL
     AND ap.access IS DISTINCT FROM 'deny'
     AND ($3::uuid IS NULL OR (a.created_at, a.id) < ($4::timestamptz, $3::uuid))
 ORDER BY a.created_at DESC, a.id DESC
@@ -492,6 +525,7 @@ func (q *Queries) ListArtifacts(ctx context.Context, arg ListArtifactsParams) ([
 			&i.Artifact.CreatedAt,
 			&i.Artifact.DisplayName,
 			&i.Artifact.Description,
+			&i.Artifact.DeletedAt,
 			&i.Permission,
 		); err != nil {
 			return nil, err
@@ -505,7 +539,7 @@ func (q *Queries) ListArtifacts(ctx context.Context, arg ListArtifactsParams) ([
 }
 
 const listPageArtifacts = `-- name: ListPageArtifacts :many
-SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, COALESCE(ap.access, 'inherit')::text AS permission, pa.attached_at
+SELECT v.id, v.project_id, v.artifact_id, v.version_number, v.storage_id, v.object_key, v.filename, v.size_bytes, v.sha256, v.created_by, v.created_at, v.upload_key, v.request_fingerprint, a.id, a.project_id, a.created_at, a.display_name, a.description, a.deleted_at, COALESCE(ap.access, 'inherit')::text AS permission, pa.attached_at
 FROM page_artifacts pa
 JOIN artifacts a ON (a.project_id, a.id) = (pa.project_id, pa.artifact_id)
 LEFT JOIN artifact_permissions ap ON (ap.project_id, ap.artifact_id, ap.user_id) = (a.project_id, a.id, $1)
@@ -515,6 +549,7 @@ JOIN LATERAL (
     ORDER BY v.version_number DESC LIMIT 1
 ) v ON true
 WHERE pa.project_id = $2 AND pa.page_id = $3
+    AND a.deleted_at IS NULL
     AND ap.access IS DISTINCT FROM 'deny'
     AND ($4::uuid IS NULL OR (pa.attached_at, pa.artifact_id) < ($5::timestamptz, $4::uuid))
 ORDER BY pa.attached_at DESC, pa.artifact_id DESC
@@ -572,6 +607,7 @@ func (q *Queries) ListPageArtifacts(ctx context.Context, arg ListPageArtifactsPa
 			&i.Artifact.CreatedAt,
 			&i.Artifact.DisplayName,
 			&i.Artifact.Description,
+			&i.Artifact.DeletedAt,
 			&i.Permission,
 			&i.AttachedAt,
 		); err != nil {
@@ -646,11 +682,30 @@ func (q *Queries) ListStoredObjectKeys(ctx context.Context, backendKey string) (
 	return items, nil
 }
 
+const markArtifactDeleted = `-- name: MarkArtifactDeleted :execrows
+UPDATE artifacts SET deleted_at = statement_timestamp()
+WHERE project_id = $1 AND id = $2 AND deleted_at IS NULL
+`
+
+type MarkArtifactDeletedParams struct {
+	ProjectID pgtype.UUID
+	ID        pgtype.UUID
+}
+
+func (q *Queries) MarkArtifactDeleted(ctx context.Context, arg MarkArtifactDeletedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markArtifactDeleted, arg.ProjectID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const moveArtifact = `-- name: MoveArtifact :execrows
 UPDATE artifact_versions v
 SET storage_id = $1, object_key = $2
 WHERE v.project_id = $3 AND v.artifact_id = $4
     AND v.id = $5 AND v.storage_id = $6 AND v.object_key = $7
+    AND EXISTS (SELECT 1 FROM artifacts a WHERE (a.project_id, a.id) = (v.project_id, v.artifact_id) AND a.deleted_at IS NULL)
     AND NOT EXISTS (
         SELECT 1 FROM artifact_versions newer
         WHERE (newer.project_id, newer.artifact_id) = (v.project_id, v.artifact_id)
@@ -684,7 +739,7 @@ func (q *Queries) MoveArtifact(ctx context.Context, arg MoveArtifactParams) (int
 	return result.RowsAffected(), nil
 }
 
-const resetArtifactPermission = `-- name: ResetArtifactPermission :exec
+const resetArtifactPermission = `-- name: ResetArtifactPermission :execrows
 DELETE FROM artifact_permissions WHERE project_id = $1 AND artifact_id = $2 AND user_id = $3
 `
 
@@ -694,15 +749,19 @@ type ResetArtifactPermissionParams struct {
 	UserID     pgtype.UUID
 }
 
-func (q *Queries) ResetArtifactPermission(ctx context.Context, arg ResetArtifactPermissionParams) error {
-	_, err := q.db.Exec(ctx, resetArtifactPermission, arg.ProjectID, arg.ArtifactID, arg.UserID)
-	return err
+func (q *Queries) ResetArtifactPermission(ctx context.Context, arg ResetArtifactPermissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resetArtifactPermission, arg.ProjectID, arg.ArtifactID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const setArtifactPermission = `-- name: SetArtifactPermission :exec
+const setArtifactPermission = `-- name: SetArtifactPermission :execrows
 INSERT INTO artifact_permissions (project_id, artifact_id, user_id, access)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (project_id, artifact_id, user_id) DO UPDATE SET access = excluded.access
+WHERE artifact_permissions.access IS DISTINCT FROM excluded.access
 `
 
 type SetArtifactPermissionParams struct {
@@ -712,19 +771,22 @@ type SetArtifactPermissionParams struct {
 	Access     string
 }
 
-func (q *Queries) SetArtifactPermission(ctx context.Context, arg SetArtifactPermissionParams) error {
-	_, err := q.db.Exec(ctx, setArtifactPermission,
+func (q *Queries) SetArtifactPermission(ctx context.Context, arg SetArtifactPermissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setArtifactPermission,
 		arg.ProjectID,
 		arg.ArtifactID,
 		arg.UserID,
 		arg.Access,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const updateArtifactDetails = `-- name: UpdateArtifactDetails :exec
+const updateArtifactDetails = `-- name: UpdateArtifactDetails :execrows
 UPDATE artifacts SET display_name = $3, description = $4
-WHERE project_id = $1 AND id = $2
+WHERE project_id = $1 AND id = $2 AND deleted_at IS NULL
 `
 
 type UpdateArtifactDetailsParams struct {
@@ -734,12 +796,15 @@ type UpdateArtifactDetailsParams struct {
 	Description string
 }
 
-func (q *Queries) UpdateArtifactDetails(ctx context.Context, arg UpdateArtifactDetailsParams) error {
-	_, err := q.db.Exec(ctx, updateArtifactDetails,
+func (q *Queries) UpdateArtifactDetails(ctx context.Context, arg UpdateArtifactDetailsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateArtifactDetails,
 		arg.ProjectID,
 		arg.ID,
 		arg.DisplayName,
 		arg.Description,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

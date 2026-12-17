@@ -112,7 +112,10 @@ func (s *Service) CreatePage(ctx context.Context, actor acl.Principal, projectID
 		}
 		var err error
 		created, err = tx.CreatePage(ctx, value)
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.PageCreated, ActorID: actor.ID, PageID: created.ID, Revision: created.Revision})
 	})
 	if err != nil {
 		return Page{}, err
@@ -126,7 +129,7 @@ func (s *Service) UpdatePage(ctx context.Context, actor acl.Principal, projectID
 	}
 	value, validationErr := normalizePageDraft(draft)
 	return s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadPage, acl.EditPage, func(tx ProjectTransaction, canEdit bool) error {
-		revision, err := tx.PageRevision(ctx, pageID)
+		revision, changed, err := tx.PageEditState(ctx, pageID, value)
 		if err != nil {
 			return err
 		}
@@ -142,7 +145,14 @@ func (s *Service) UpdatePage(ctx context.Context, actor acl.Principal, projectID
 		if expected.PageID != pageID || expected.Revision != revision {
 			return ErrPageConflict
 		}
-		return tx.UpdatePage(ctx, pageID, value, revision)
+		if !changed {
+			return nil
+		}
+		next, err := tx.UpdatePage(ctx, pageID, value, revision)
+		if err != nil {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.PageUpdated, ActorID: actor.ID, PageID: pageID, Revision: next})
 	})
 }
 

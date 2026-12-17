@@ -151,9 +151,19 @@ func (s *Service) publishUpload(ctx context.Context, actor acl.Principal, projec
 			}
 		}
 		result, err = tx.PublishArtifactVersion(ctx, draft)
-		// Keep the object when a successful insert is followed by an ambiguous commit.
-		target.keep = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		kind := acl.ArtifactVersionAdded
+		if result.VersionNumber == 1 {
+			kind = acl.ArtifactAdded
+		}
+		if err := tx.AppendEvent(ctx, Event{Kind: kind, ActorID: actor.ID, ArtifactID: result.ID, VersionNumber: result.VersionNumber}); err != nil {
+			return err
+		}
+		// A failed event insert rolls back the version. Only a subsequent COMMIT can be ambiguous.
+		target.keep = true
+		return nil
 	})
 	if err != nil {
 		return Artifact{}, false, err

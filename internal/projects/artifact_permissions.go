@@ -78,14 +78,21 @@ func (s *Service) SetArtifactPermission(ctx context.Context, actor acl.Principal
 		if actor.ID == userID {
 			return ErrInvalidArtifact
 		}
-		role, err := tx.MemberRole(ctx, userID)
+		role, before, err := tx.MemberFileRule(ctx, artifactID, userID)
 		if err != nil {
 			return err
 		}
 		if !acl.ValidProjectRole(role) {
 			return ErrNotFound
 		}
-		return tx.SetFilePermission(ctx, artifactID, userID, access)
+		kind := permissionChange(before, access)
+		if kind == "" {
+			return nil
+		}
+		if err := tx.SetFilePermission(ctx, artifactID, userID, access); err != nil {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: kind, ActorID: actor.ID, ArtifactID: artifactID, SubjectUserID: userID, RoleBefore: role, RuleBefore: before, RuleAfter: access})
 	})
 }
 
@@ -100,7 +107,13 @@ func (s *Service) UpdateArtifact(ctx context.Context, actor acl.Principal, proje
 		if err != nil {
 			return err
 		}
-		return tx.UpdateArtifactDetails(ctx, artifactID, updated.DisplayName, updated.Description)
+		if updated.DisplayName == file.DisplayName && updated.Description == file.Description {
+			return nil
+		}
+		if err := tx.UpdateArtifactDetails(ctx, artifactID, updated.DisplayName, updated.Description); err != nil {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.ArtifactDetailsUpdated, ActorID: actor.ID, ArtifactID: artifactID})
 	})
 	if err != nil {
 		return Artifact{}, err

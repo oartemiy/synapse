@@ -70,8 +70,7 @@ SELECT
     role
 FROM
     consumed
-RETURNING
-    project_id;
+RETURNING project_id, user_id, role;
 
 -- name: DeleteProjectInvitation :exec
 DELETE FROM project_invitations

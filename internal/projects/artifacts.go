@@ -93,7 +93,7 @@ type ArtifactList struct {
 	CanAttach  bool       `json:"-"`
 }
 
-func artifactPageSize(limit string) (int32, error) {
+func projectPageSize(limit string) (int32, error) {
 	if limit == "" {
 		return 50, nil
 	}
@@ -105,7 +105,7 @@ func artifactPageSize(limit string) (int32, error) {
 }
 
 func pagination(limit, cursor string) (int32, Cursor, error) {
-	count, err := artifactPageSize(limit)
+	count, err := projectPageSize(limit)
 	if err != nil {
 		return 0, Cursor{}, err
 	}

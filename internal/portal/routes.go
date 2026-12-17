@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	activityAPI        = "GET /api/projects/{project}/activity"
 	pageBodyLimit      = 512 * 1024
 	createPageForm     = "POST /projects/{project}/pages"
 	updatePageForm     = "POST /projects/{project}/pages/{page}/edit"
@@ -52,6 +53,10 @@ func Register(
 	handle("GET /projects", p.projectsPage)
 	handle("POST /projects", p.createProjectForm)
 	handle("GET /projects/{project}", p.projectPage)
+	handle(activityAPI, p.activity)
+	handle("GET /projects/{project}/activity", p.activity)
+	handle("DELETE /api/projects/{project}/artifacts/{artifact}", p.deleteArtifact)
+	handle("POST /projects/{project}/artifacts/{artifact}/delete", p.deleteArtifact)
 	handle("GET /projects/{project}/publications/new", p.newPublication)
 	handle("GET /projects/{project}/publications", p.projectPublications)
 	pageWrite("POST /projects/{project}/publications/{publication}/revoke", p.revokePublicationForm)

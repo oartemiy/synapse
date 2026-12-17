@@ -65,8 +65,8 @@ func TestSchemaMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 2 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 {
-		t.Fatalf("expected baseline and file permissions migrations, applied %v", applied)
+	if len(applied) != 3 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 || applied[2].Source.Version != 3 {
+		t.Fatalf("expected baseline, permissions and activity migrations, applied %v", applied)
 	}
 	assertGeneratedIdentity()
 
@@ -103,6 +103,41 @@ func TestSchemaMigrations(t *testing.T) {
 		t.Fatalf("active view exposed revoked publication: %v", err)
 	}
 
+	// Exercise the real 2 -> 3 transition with data, without using newer application queries.
+	if _, err := provider.DownTo(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `
+        INSERT INTO users(username,password_hash) VALUES ('existing_reader','hash');
+        INSERT INTO project_memberships SELECT p.id,u.id,'viewer' FROM projects p,users u WHERE u.username='existing_reader';
+        INSERT INTO artifacts(project_id, display_name,description) SELECT id,'Existing','Notes' FROM projects;
+        INSERT INTO artifact_permissions SELECT a.project_id,a.id,m.user_id,'deny'
+            FROM artifacts a JOIN project_memberships m ON m.project_id=a.project_id;
+    `); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 3 {
+		t.Fatalf("upgrade from 2: %v, %v", applied, err)
+	}
+	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
+		t.Fatalf("repeated migration: %v, %v", applied, err)
+	}
+	var intact bool
+	if err := conn.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT FROM project_events) AND EXISTS (
+        SELECT FROM artifacts a JOIN artifact_permissions ap ON ap.artifact_id=a.id
+        WHERE a.deleted_at IS NULL AND display_name='Existing' AND description='Notes' AND ap.access='deny')`).Scan(&intact); err != nil || !intact {
+		t.Fatalf("version 2 data changed: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO project_events(project_id,actor_id,kind,artifact_id)
+        SELECT a.project_id,p.owner_id,'artifact.details_updated',a.id FROM artifacts a JOIN projects p ON a.project_id=p.id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 2); err == nil {
+		t.Fatal("down migration discarded history")
+	}
+	if _, err := conn.ExecContext(ctx, "DELETE FROM project_events"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := provider.DownTo(ctx, 0); err != nil {
 		t.Fatal(err)
 	}

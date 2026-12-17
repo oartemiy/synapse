@@ -61,10 +61,11 @@ WHERE
     p.id = $1
 FOR NO KEY UPDATE OF p;
 
--- name: DeleteProjectMembership :exec
+-- name: DeleteProjectMembership :one
 DELETE FROM project_memberships
 WHERE project_memberships.project_id = $1
-    AND project_memberships.user_id = sqlc.arg(user_id);
+    AND project_memberships.user_id = sqlc.arg(user_id)
+RETURNING role;
 
 -- name: GetProjectMemberRole :one
 SELECT role

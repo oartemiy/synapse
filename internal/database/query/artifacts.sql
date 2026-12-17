@@ -38,7 +38,7 @@ WITH version AS (
     ), 0) + 1, sqlc.arg(storage_id), sqlc.arg(object_key), sqlc.arg(filename),
         sqlc.arg(size_bytes), sqlc.arg(sha256), sqlc.arg(created_by), sqlc.arg(upload_key), sqlc.arg(request_fingerprint)
     FROM artifacts a
-    WHERE a.project_id = sqlc.arg(project_id) AND a.id = sqlc.arg(artifact_id)
+    WHERE a.project_id = sqlc.arg(project_id) AND a.id = sqlc.arg(artifact_id) AND a.deleted_at IS NULL
     RETURNING *
 )
 SELECT sqlc.embed(v), sqlc.embed(a)
@@ -55,6 +55,7 @@ JOIN LATERAL (
     ORDER BY v.version_number DESC LIMIT 1
 ) v ON true
 WHERE a.project_id = sqlc.arg(project_id)
+    AND a.deleted_at IS NULL
     AND ap.access IS DISTINCT FROM 'deny'
     AND (sqlc.narg(before_id)::uuid IS NULL OR (a.created_at, a.id) < (sqlc.narg(before_time)::timestamptz, sqlc.narg(before_id)::uuid))
 ORDER BY a.created_at DESC, a.id DESC
@@ -73,7 +74,7 @@ JOIN LATERAL (
 JOIN project_storage_connections s ON (s.project_id, s.id) = (v.project_id, v.storage_id)
 JOIN projects p ON p.id = a.project_id
 LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = sqlc.arg(user_id)
-WHERE a.project_id = sqlc.arg(project_id) AND a.id = sqlc.arg(artifact_id)
+WHERE a.project_id = sqlc.arg(project_id) AND a.id = sqlc.arg(artifact_id) AND a.deleted_at IS NULL
     AND (p.owner_id = sqlc.arg(user_id) OR m.user_id IS NOT NULL);
 
 -- name: ListArtifactVersions :many
@@ -81,6 +82,7 @@ SELECT sqlc.embed(v), sqlc.embed(a)
 FROM artifact_versions v
 JOIN artifacts a ON (a.project_id, a.id) = (v.project_id, v.artifact_id)
 WHERE v.project_id = sqlc.arg(project_id) AND v.artifact_id = sqlc.arg(artifact_id)
+    AND a.deleted_at IS NULL
     AND (sqlc.narg(before_version)::bigint IS NULL OR v.version_number < sqlc.narg(before_version))
 ORDER BY v.version_number DESC
 LIMIT sqlc.arg(page_limit);
@@ -101,6 +103,7 @@ JOIN LATERAL (
     ORDER BY v.version_number DESC LIMIT 1
 ) v ON true
 WHERE pa.project_id = sqlc.arg(project_id) AND pa.page_id = sqlc.arg(page_id)
+    AND a.deleted_at IS NULL
     AND ap.access IS DISTINCT FROM 'deny'
     AND (sqlc.narg(before_id)::uuid IS NULL OR (pa.attached_at, pa.artifact_id) < (sqlc.narg(before_time)::timestamptz, sqlc.narg(before_id)::uuid))
 ORDER BY pa.attached_at DESC, pa.artifact_id DESC
@@ -118,6 +121,7 @@ UPDATE artifact_versions v
 SET storage_id = sqlc.arg(destination), object_key = sqlc.arg(destination_key)
 WHERE v.project_id = sqlc.arg(project_id) AND v.artifact_id = sqlc.arg(artifact_id)
     AND v.id = sqlc.arg(version_id) AND v.storage_id = sqlc.arg(source) AND v.object_key = sqlc.arg(source_key)
+    AND EXISTS (SELECT 1 FROM artifacts a WHERE (a.project_id, a.id) = (v.project_id, v.artifact_id) AND a.deleted_at IS NULL)
     AND NOT EXISTS (
         SELECT 1 FROM artifact_versions newer
         WHERE (newer.project_id, newer.artifact_id) = (v.project_id, v.artifact_id)
@@ -132,14 +136,26 @@ LEFT JOIN artifact_permissions ap
 WHERE m.project_id = sqlc.arg(project_id)
 ORDER BY u.username;
 
--- name: SetArtifactPermission :exec
+-- name: GetMemberFileRule :one
+SELECT m.role, COALESCE(ap.access, 'inherit')::text AS permission
+FROM project_memberships m
+LEFT JOIN artifact_permissions ap ON (ap.project_id, ap.user_id, ap.artifact_id)
+    = (m.project_id, m.user_id, sqlc.arg(artifact_id))
+WHERE m.project_id = sqlc.arg(project_id) AND m.user_id = sqlc.arg(user_id);
+
+-- name: MarkArtifactDeleted :execrows
+UPDATE artifacts SET deleted_at = statement_timestamp()
+WHERE project_id = $1 AND id = $2 AND deleted_at IS NULL;
+
+-- name: SetArtifactPermission :execrows
 INSERT INTO artifact_permissions (project_id, artifact_id, user_id, access)
 VALUES ($1, $2, $3, $4)
-ON CONFLICT (project_id, artifact_id, user_id) DO UPDATE SET access = excluded.access;
+ON CONFLICT (project_id, artifact_id, user_id) DO UPDATE SET access = excluded.access
+WHERE artifact_permissions.access IS DISTINCT FROM excluded.access;
 
--- name: ResetArtifactPermission :exec
+-- name: ResetArtifactPermission :execrows
 DELETE FROM artifact_permissions WHERE project_id = $1 AND artifact_id = $2 AND user_id = $3;
 
--- name: UpdateArtifactDetails :exec
+-- name: UpdateArtifactDetails :execrows
 UPDATE artifacts SET display_name = $3, description = $4
-WHERE project_id = $1 AND id = $2;
+WHERE project_id = $1 AND id = $2 AND deleted_at IS NULL;

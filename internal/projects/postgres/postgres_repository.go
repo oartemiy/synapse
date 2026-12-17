@@ -104,16 +104,20 @@ func (tx *projectTransaction) UpdateMemberRole(ctx context.Context, userID strin
 	return err
 }
 
-func (tx *projectTransaction) RevokeAccess(ctx context.Context, userID string) error {
+func (tx *projectTransaction) RevokeAccess(ctx context.Context, userID string) (acl.ProjectRole, error) {
 	id := database.ParseID(userID)
 	if err := tx.queries.DeleteProjectInvitation(ctx, db.DeleteProjectInvitationParams{
 		ProjectID: tx.projectID, InviteeID: id,
 	}); err != nil {
-		return err
+		return "", err
 	}
-	return tx.queries.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{
+	role, err := tx.queries.DeleteProjectMembership(ctx, db.DeleteProjectMembershipParams{
 		ProjectID: tx.projectID, UserID: id,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return acl.ProjectRole(role), err
 }
 
 func lookupError(err error) error {

@@ -417,6 +417,7 @@ func TestConcurrentArtifactRetry(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("expected only the winning object: %v, %v", entries, err)
 	}
+	assertSingleUploadEvent(t, f, project.ID)
 }
 
 func TestArtifactPublication(t *testing.T) {
@@ -496,5 +497,14 @@ func TestArtifactPublication(t *testing.T) {
 	digest := sha256.New()
 	if _, err := io.Copy(digest, content); err != nil || !bytes.Equal(expected[:], digest.Sum(nil)) {
 		t.Fatalf("committed upload lost its content: %v", err)
+	}
+	assertSingleUploadEvent(t, f, project.ID)
+}
+
+func assertSingleUploadEvent(t *testing.T, f artifactFixture, projectID string) {
+	t.Helper()
+	var count int
+	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM project_events WHERE project_id=$1 AND artifact_id IS NOT NULL", projectID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected one upload event, got %d: %v", count, err)
 	}
 }

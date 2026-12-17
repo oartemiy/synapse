@@ -15,7 +15,7 @@ type ArtifactHistory struct {
 }
 
 func (s *Service) ListArtifactVersions(ctx context.Context, actor acl.Principal, projectID, artifactID, limit, before string) (ArtifactHistory, error) {
-	count, err := artifactPageSize(limit)
+	count, err := projectPageSize(limit)
 	if err != nil {
 		return ArtifactHistory{}, err
 	}

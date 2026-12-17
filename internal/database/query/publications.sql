@@ -4,7 +4,8 @@ SELECT p.id AS page_id, p.title, p.revision, v.id AS version_id,
     COALESCE(v.version_number, 0)::bigint AS version_number,
     COALESCE(v.size_bytes, 0)::bigint AS size_bytes
 FROM pages p
-LEFT JOIN page_artifacts a ON (a.project_id, a.page_id) = (p.project_id, p.id)
+LEFT JOIN (page_artifacts a JOIN artifacts f ON
+    (f.project_id, f.id) = (a.project_id, a.artifact_id) AND f.deleted_at IS NULL) ON (a.project_id, a.page_id) = (p.project_id, p.id)
 LEFT JOIN artifact_versions v ON (v.project_id, v.artifact_id) = (a.project_id, a.artifact_id)
 WHERE p.project_id = $1
 ORDER BY p.title, p.id, a.attached_at DESC, a.artifact_id, v.version_number DESC;
@@ -52,6 +53,7 @@ SELECT pp.project_id, pp.publication_id, pp.id, v.id
 FROM selected s
 JOIN publication_pages pp ON pp.source_page_id = s.page_id
 JOIN artifact_versions v ON (v.project_id, v.id) = (pp.project_id, s.version_id)
+JOIN artifacts f ON (f.project_id, f.id) = (v.project_id, v.artifact_id) AND f.deleted_at IS NULL
 JOIN page_artifacts a ON (a.project_id, a.artifact_id, a.page_id) = (v.project_id, v.artifact_id, s.page_id)
 WHERE pp.project_id = sqlc.arg(project_id) AND pp.publication_id = sqlc.arg(publication_id);
 
@@ -104,8 +106,8 @@ WITH revoked AS (
     WHERE p.project_id = sqlc.arg(project_id) AND p.id = sqlc.arg(publication_id) AND p.revoked_at IS NULL
     RETURNING p.id
 )
-SELECT EXISTS (SELECT 1 FROM revoked) OR EXISTS (
+SELECT EXISTS (SELECT 1 FROM revoked) AS changed, EXISTS (
     SELECT 1
     FROM project_publications p
-    WHERE p.project_id = sqlc.arg(project_id) AND p.id = sqlc.arg(publication_id) AND p.revoked_at IS NOT NULL
+    WHERE p.project_id = sqlc.arg(project_id) AND p.id = sqlc.arg(publication_id)
 ) AS found;

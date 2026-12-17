@@ -123,7 +123,11 @@ func (s *Service) RevokePublication(ctx context.Context, actor acl.Principal, pr
 		if !canRevoke {
 			return ErrForbidden
 		}
-		return tx.RevokePublication(ctx, publicationID)
+		changed, err := tx.RevokePublication(ctx, publicationID)
+		if err != nil || !changed {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.PublicationRevoked, ActorID: actor.ID, PublicationID: publicationID})
 	})
 }
 
@@ -139,9 +143,15 @@ func (s *Service) PublishProject(ctx context.Context, actor acl.Principal, proje
 		}
 		var err error
 		publication, err = tx.CreatePublication(ctx, actor.ID, pages)
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.PublicationCreated, ActorID: actor.ID, PublicationID: publication.ID})
 	})
-	return publication, err
+	if err != nil {
+		return Publication{}, err
+	}
+	return publication, nil
 }
 
 func validatePublicationSelection(pages []PublicationSelection) error {

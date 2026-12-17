@@ -1,6 +1,7 @@
 package portal_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,30 +18,40 @@ import (
 )
 
 func TestAccountMigration(t *testing.T) {
+	for _, version := range []int{7, 8} {
+		t.Run(fmt.Sprintf("legacy-%d", version), func(t *testing.T) { testAccountMigration(t, version) })
+	}
+}
+
+func testAccountMigration(t *testing.T, version int) {
 	ctx := t.Context()
 	pool := isolatedTestPool(t)
-	// The old version 7 schema differs only by the portal roles table.
+	// Prepare data using current queries before reconstructing the legacy schema.
 	if err := database.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `
+	if _, err := pool.Exec(ctx, `INSERT INTO goose_db_version (version_id,is_applied) SELECT generate_series(4,$1::int),true`, version); err != nil {
+		t.Fatal(err)
+	}
+	if version == 7 {
+		if _, err := pool.Exec(ctx, `
 		CREATE TABLE user_roles (
 			user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 			role text NOT NULL CHECK (role IN ('admin', 'member'))
-		);
-		INSERT INTO goose_db_version (version_id, is_applied) SELECT generate_series(3, 7), true`); err != nil {
-		t.Fatal(err)
+		);`); err != nil {
+			t.Fatal(err)
+		}
 	}
-
 	root := t.TempDir()
 	before := artifactFixtureForPool(t, pool, root)
 	formerAdmin, adminBrowser := before.account(t, "legacy_admin")
 	formerMember, memberBrowser := before.account(t, "legacy_member")
-	if _, err := pool.Exec(ctx, "INSERT INTO user_roles (user_id, role) VALUES ($1, 'admin'), ($2, 'member')",
-		database.ParseID(formerAdmin.ID), database.ParseID(formerMember.ID)); err != nil {
-		t.Fatal(err)
+	if version == 7 {
+		if _, err := pool.Exec(ctx, "INSERT INTO user_roles (user_id, role) VALUES ($1, 'admin'), ($2, 'member')",
+			database.ParseID(formerAdmin.ID), database.ParseID(formerMember.ID)); err != nil {
+			t.Fatal(err)
+		}
 	}
-
 	project, projectPage := before.project(t, formerMember, "Existing project", map[identity.User]acl.ProjectRole{formerAdmin: acl.Editor})
 	other, _ := before.project(t, formerAdmin, "Admin's own project", nil)
 	pending, err := before.service.Invite(ctx, formerAdmin.Principal(), other.ID, formerMember.Username, acl.Viewer)
@@ -80,7 +91,9 @@ func TestAccountMigration(t *testing.T) {
 
 	// Fixtures use current service queries. Remove the new, empty fields and rules
 	// to reproduce the actual legacy schema before exercising the upgrade.
-	if _, err := pool.Exec(ctx, `DROP TABLE artifact_permissions;
+	if _, err := pool.Exec(ctx, `DROP TABLE project_events;
+ ALTER TABLE artifacts DROP COLUMN deleted_at;
+ DROP TABLE artifact_permissions;
 		ALTER TABLE artifacts DROP COLUMN display_name, DROP COLUMN description`); err != nil {
 		t.Fatal(err)
 	}
@@ -124,8 +137,8 @@ func TestAccountMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var upgraded bool
-	if err := restarted.QueryRow(ctx, "SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 2 FROM goose_db_version").Scan(&upgraded); err != nil || !upgraded {
-		t.Fatalf("expected schema version 2 without user_roles: %v", err)
+	if err := restarted.QueryRow(ctx, "SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 3 AND NOT EXISTS (SELECT FROM project_events) FROM goose_db_version").Scan(&upgraded); err != nil || !upgraded {
+		t.Fatalf("expected schema version 3 without user_roles: %v", err)
 	}
 	for _, table := range tables {
 		if digest(restarted, table) != snapshots[table] {

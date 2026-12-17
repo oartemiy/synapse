@@ -52,11 +52,15 @@ func (r *postgresRepository) GrantMembershipFromInvitation(ctx context.Context, 
 		}
 		// Use a fresh snapshot after acquiring the project lock. A concurrent
 		// revocation may have deleted the invitation while acceptance waited.
-		acceptedProjectID, err := queries.AcceptProjectInvitation(ctx, db.AcceptProjectInvitationParams{
+		accepted, err := queries.AcceptProjectInvitation(ctx, db.AcceptProjectInvitationParams{
 			ID: id, InviteeID: inviteeID,
 		})
-		projectID = database.FormatID(acceptedProjectID)
-		return lookupError(err)
+		if err != nil {
+			return lookupError(err)
+		}
+		projectID = database.FormatID(accepted.ProjectID)
+		tx := projectTransaction{queries: queries, projectID: accepted.ProjectID}
+		return tx.AppendEvent(ctx, projects.Event{Kind: acl.MemberJoined, ActorID: userID, SubjectUserID: database.FormatID(accepted.UserID), RoleAfter: acl.ProjectRole(accepted.Role)})
 	})
 	if err != nil {
 		return "", err

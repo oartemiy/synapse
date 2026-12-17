@@ -291,6 +291,21 @@ func TestArtifactListMatchesACL(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := acl.ArtifactRights(member.Principal(), owner.ID, role, rule)
+			feed, err := f.service.ListActivity(ctx, member.Principal(), project.ID, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := false
+			for _, event := range feed.Items {
+				if event.Kind == acl.ArtifactAdded {
+					seen = true
+				} else if event.Kind != acl.PageCreated {
+					t.Fatalf("unexpected event %s", event.Kind)
+				}
+			}
+			if seen != want.Read {
+				t.Fatalf("feed and ACL differ for %s/%s", role, rule)
+			}
 			for _, id := range []string{"", page.ID} {
 				_, items, err := f.repo.ListArtifactRecords(ctx, project.ID, id, member.ID, projects.Cursor{}, 1)
 				if err != nil || (len(items) > 0) != want.Read || (len(items) > 0 && items[0].Rule != rule) {

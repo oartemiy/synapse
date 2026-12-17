@@ -54,6 +54,7 @@ type LockedProject struct {
 }
 
 type Repository interface {
+	ListProjectEvents(ctx context.Context, projectID, userID, cursor string, limit int32) (ProjectRelationship, []ActivityItem, error)
 	ListPublicationOptions(ctx context.Context, projectID string) ([]PublicationOption, error)
 	ListPublications(ctx context.Context, beforeID string, limit int32) ([]Publication, error)
 	ListProjectPublications(ctx context.Context, projectID, beforeID string, limit int32) ([]ManagedPublication, error)
@@ -85,11 +86,14 @@ type Repository interface {
 
 // ProjectTransaction operates on the project locked by WithLockedProject.
 type ProjectTransaction interface {
+	AppendEvent(ctx context.Context, event Event) error
+	MemberFileRule(ctx context.Context, artifactID, userID string) (acl.ProjectRole, acl.FileAccess, error)
+	MarkArtifactDeleted(ctx context.Context, artifactID string) error
 	CurrentArtifact(ctx context.Context, artifactID, userID string) (ArtifactRelationship, error)
 	SetFilePermission(ctx context.Context, artifactID, userID string, access acl.FileAccess) error
 	UpdateArtifactDetails(ctx context.Context, artifactID, name, description string) error
 	CreatePublication(ctx context.Context, publisherID string, pages []PublicationSelection) (Publication, error)
-	RevokePublication(ctx context.Context, publicationID string) error
+	RevokePublication(ctx context.Context, publicationID string) (bool, error)
 
 	FindUpload(ctx context.Context, userID, key string) (ArtifactRecord, error)
 	SelectStorage(ctx context.Context, storageID string) (StorageConnection, error)
@@ -99,10 +103,11 @@ type ProjectTransaction interface {
 
 	MemberRole(ctx context.Context, userID string) (acl.ProjectRole, error)
 	CreatePage(ctx context.Context, draft PageDraft) (Page, error)
+	PageEditState(ctx context.Context, pageID string, draft PageDraft) (revision int64, changed bool, err error)
 	PageRevision(ctx context.Context, pageID string) (int64, error)
-	UpdatePage(ctx context.Context, pageID string, draft PageDraft, revision int64) error
+	UpdatePage(ctx context.Context, pageID string, draft PageDraft, revision int64) (int64, error)
 	FindInviteeID(ctx context.Context, username string) (string, error)
 	CreateInvitation(ctx context.Context, inviteeID string, role acl.ProjectRole) (string, error)
 	UpdateMemberRole(ctx context.Context, userID string, role acl.ProjectRole) error
-	RevokeAccess(ctx context.Context, userID string) error
+	RevokeAccess(ctx context.Context, userID string) (acl.ProjectRole, error)
 }

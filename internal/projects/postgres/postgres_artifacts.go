@@ -35,18 +35,18 @@ func fromArtifactVersion(row *db.ArtifactVersion, a db.Artifact) projects.Artifa
 	}
 }
 
-func (r *postgresRepository) readArtifactSnapshot(ctx context.Context, read func(*db.Queries) error) error {
+func (r *postgresRepository) readSnapshot(ctx context.Context, read func(*db.Queries) error) error {
 	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		return read(r.queries.WithTx(tx))
 	})
 }
 
-func (r *postgresRepository) readArtifactProject(
+func (r *postgresRepository) readProjectSnapshot(
 	ctx context.Context, projectID, pageID, userID string,
 	read func(*db.Queries) error,
 ) (projects.ProjectRelationship, error) {
 	var relationship projects.ProjectRelationship
-	err := r.readArtifactSnapshot(ctx, func(queries *db.Queries) error {
+	err := r.readSnapshot(ctx, func(queries *db.Queries) error {
 		project, err := getProjectRelationship(ctx, queries, projectID, userID)
 		if err != nil {
 			return err
@@ -67,7 +67,7 @@ func (r *postgresRepository) readArtifactProject(
 
 func (r *postgresRepository) StorageConnections(ctx context.Context, projectID, userID string) (projects.ProjectRelationship, []projects.StorageConnection, error) {
 	var items []projects.StorageConnection
-	rel, err := r.readArtifactProject(ctx, projectID, "", userID, func(q *db.Queries) error {
+	rel, err := r.readProjectSnapshot(ctx, projectID, "", userID, func(q *db.Queries) error {
 		rows, err := q.ListStorageConnections(ctx, database.ParseID(projectID))
 		if err != nil {
 			return err
@@ -88,7 +88,7 @@ func (r *postgresRepository) ListArtifactRecords(
 	project := database.ParseID(projectID)
 	beforeID := database.ParseID(before.ID)
 	beforeTime := pgtype.Timestamptz{Time: before.Time, Valid: beforeID.Valid}
-	rel, err := r.readArtifactProject(ctx, projectID, pageID, userID, func(q *db.Queries) error {
+	rel, err := r.readProjectSnapshot(ctx, projectID, pageID, userID, func(q *db.Queries) error {
 		if pageID != "" {
 			rows, err := q.ListPageArtifacts(ctx, db.ListPageArtifactsParams{
 				ProjectID: project, PageID: database.ParseID(pageID), UserID: database.ParseID(userID), BeforeID: beforeID, BeforeTime: beforeTime, PageLimit: limit,
@@ -145,7 +145,7 @@ func (r *postgresRepository) ListArtifactVersions(
 ) (projects.ArtifactRelationship, []projects.Artifact, error) {
 	var current projects.ArtifactRelationship
 	var items []projects.Artifact
-	err := r.readArtifactSnapshot(ctx, func(queries *db.Queries) error {
+	err := r.readSnapshot(ctx, func(queries *db.Queries) error {
 		var err error
 		current, err = getArtifactRelationship(ctx, queries, database.ParseID(projectID), artifactID, "", userID)
 		if err != nil {
@@ -252,13 +252,29 @@ func (r *postgresRepository) ListFilePermissions(ctx context.Context, projectID,
 	return items, nil
 }
 
+func (tx *projectTransaction) MemberFileRule(ctx context.Context, artifactID, userID string) (acl.ProjectRole, acl.FileAccess, error) {
+	row, err := tx.queries.GetMemberFileRule(ctx, db.GetMemberFileRuleParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID), UserID: database.ParseID(userID)})
+	return acl.ProjectRole(row.Role), acl.FileAccess(row.Permission), lookupError(err)
+}
+
+func requireOne(count int64, err error) error {
+	if err == nil && count != 1 {
+		return projects.ErrNotFound
+	}
+	return err
+}
+
+func (tx *projectTransaction) MarkArtifactDeleted(ctx context.Context, artifactID string) error {
+	return requireOne(tx.queries.MarkArtifactDeleted(ctx, db.MarkArtifactDeletedParams{ProjectID: tx.projectID, ID: database.ParseID(artifactID)}))
+}
+
 func (tx *projectTransaction) SetFilePermission(ctx context.Context, artifactID, userID string, access acl.FileAccess) error {
 	if access == acl.Inherit {
-		return tx.queries.ResetArtifactPermission(ctx, db.ResetArtifactPermissionParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID), UserID: database.ParseID(userID)})
+		return requireOne(tx.queries.ResetArtifactPermission(ctx, db.ResetArtifactPermissionParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID), UserID: database.ParseID(userID)}))
 	}
-	return tx.queries.SetArtifactPermission(ctx, db.SetArtifactPermissionParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID), UserID: database.ParseID(userID), Access: string(access)})
+	return requireOne(tx.queries.SetArtifactPermission(ctx, db.SetArtifactPermissionParams{ProjectID: tx.projectID, ArtifactID: database.ParseID(artifactID), UserID: database.ParseID(userID), Access: string(access)}))
 }
 
 func (tx *projectTransaction) UpdateArtifactDetails(ctx context.Context, artifactID, name, description string) error {
-	return tx.queries.UpdateArtifactDetails(ctx, db.UpdateArtifactDetailsParams{ProjectID: tx.projectID, ID: database.ParseID(artifactID), DisplayName: name, Description: description})
+	return requireOne(tx.queries.UpdateArtifactDetails(ctx, db.UpdateArtifactDetailsParams{ProjectID: tx.projectID, ID: database.ParseID(artifactID), DisplayName: name, Description: description}))
 }

@@ -35,10 +35,11 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 	return i, err
 }
 
-const deleteProjectMembership = `-- name: DeleteProjectMembership :exec
+const deleteProjectMembership = `-- name: DeleteProjectMembership :one
 DELETE FROM project_memberships
 WHERE project_memberships.project_id = $1
     AND project_memberships.user_id = $2
+RETURNING role
 `
 
 type DeleteProjectMembershipParams struct {
@@ -46,9 +47,11 @@ type DeleteProjectMembershipParams struct {
 	UserID    pgtype.UUID
 }
 
-func (q *Queries) DeleteProjectMembership(ctx context.Context, arg DeleteProjectMembershipParams) error {
-	_, err := q.db.Exec(ctx, deleteProjectMembership, arg.ProjectID, arg.UserID)
-	return err
+func (q *Queries) DeleteProjectMembership(ctx context.Context, arg DeleteProjectMembershipParams) (string, error) {
+	row := q.db.QueryRow(ctx, deleteProjectMembership, arg.ProjectID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
 }
 
 const getProjectMemberRole = `-- name: GetProjectMemberRole :one

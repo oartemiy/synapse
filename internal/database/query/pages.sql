@@ -40,8 +40,13 @@ SELECT revision
 FROM pages
 WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(page_id);
 
--- name: UpdatePage :execrows
+-- name: PageEditState :one
+SELECT revision, (title IS DISTINCT FROM sqlc.arg(title)::text OR content IS DISTINCT FROM sqlc.arg(content)::text)::boolean AS changed
+FROM pages WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(page_id);
+
+-- name: UpdatePage :one
 UPDATE pages
 SET title = sqlc.arg(title), content = sqlc.arg(content), revision = revision + 1
 WHERE project_id = sqlc.arg(project_id) AND id = sqlc.arg(page_id)
-    AND revision = sqlc.arg(revision);
+    AND revision = sqlc.arg(revision)
+RETURNING revision;
