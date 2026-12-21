@@ -12,6 +12,7 @@ type ProjectAction string
 
 const (
 	ReadProject          ProjectAction = "read_project"
+	CommentMaterial      ProjectAction = "comment_material"
 	ReadPage             ProjectAction = "read_page"
 	EditPage             ProjectAction = "edit_page"
 	ReadArtifact         ProjectAction = "read_artifact"
@@ -25,9 +26,9 @@ const (
 
 var projectActions = map[ProjectRole]map[ProjectAction]bool{
 	Viewer: {ReadProject: true, ReadPage: true, ReadArtifact: true},
-	Editor: {ReadProject: true, ReadPage: true, EditPage: true, ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true},
+	Editor: {ReadProject: true, ReadPage: true, EditPage: true, CommentMaterial: true, ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true},
 	owner: {
-		ReadProject: true, ReadPage: true, EditPage: true,
+		ReadProject: true, ReadPage: true, EditPage: true, CommentMaterial: true,
 		ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true,
 		PublishProject: true, RevokePublication: true, ManageProjectMembers: true,
 	},

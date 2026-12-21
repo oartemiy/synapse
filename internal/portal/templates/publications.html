@@ -1,0 +1,113 @@
+{{define "publicationForm"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Publish snapshot · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a></p>
+<h1>Publish snapshot</h1>
+{{if .Pages}}
+<p>Select up to {{.MaxPages}} pages and {{.MaxFiles}} file versions. The snapshot includes the project title. File selections only apply to included pages. Future edits and uploads will leave this snapshot as published.</p>
+<form method="post" action="/projects/{{.Project.ID}}/publications">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{range .Pages}}
+  <fieldset>
+    <legend>{{.Title}}</legend>
+    <label><input type="checkbox" name="page_id" value="{{.ID}}"> Include {{.Title}}</label>
+    <a href="/projects/{{$.Project.ID}}/pages/{{.ID}}" target="_blank" rel="noopener">Review page</a> · Revision {{.Revision}}
+    <input type="hidden" name="revision_{{.ID}}" value="{{.Revision}}">
+    {{$page := .}}
+    {{if .Files}}
+    <ul>
+      {{range .Files}}
+      <li><label><input type="checkbox" name="version_{{$page.ID}}" value="{{.VersionID}}"> {{.Filename}} · v{{.VersionNumber}} · {{.SizeBytes}} bytes</label></li>
+      {{end}}
+    </ul>
+    {{end}}
+  </fieldset>
+  {{end}}
+  <p><label><input type="checkbox" name="confirm_public" value="yes" required> Anyone can read the selected pages and download the selected versions.</label></p>
+  <button type="submit">Publish snapshot</button>
+</form>
+{{else}}<p>Create a page before publishing a snapshot.</p>{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "publicationCatalog"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Public catalog · Synapse</title></head>
+<body>
+<main>
+<h1>Public catalog</h1>
+{{if .Items}}
+<ul>
+  {{range .Items}}
+  <li><a href="/publications/{{.ID}}">{{.Title}}</a> · <time datetime="{{.PublishedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.PublishedAt.UTC.Format "2 Jan 2006, 15:04 UTC"}}</time></li>
+  {{end}}
+</ul>
+{{else}}<p>No published snapshots.</p>{{end}}
+{{if .NextBefore}}<p><a href="/publications?before={{.NextBefore}}">Older snapshots</a></p>{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "publication"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/publications">Public catalog</a></p>
+<h1>{{.Title}}</h1>
+<p>Published <time datetime="{{.PublishedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.PublishedAt.UTC.Format "2 Jan 2006, 15:04 UTC"}}</time></p>
+{{range .Pages}}
+<section>
+  <h2>{{.Title}}</h2>
+  <pre>{{.Content}}</pre>
+  {{$page := .}}
+  {{if .Files}}
+  <ul>
+    {{range .Files}}
+    <li><a href="/publications/{{$.ID}}/pages/{{$page.ID}}/files/{{.VersionID}}/download">{{.Filename}} · v{{.VersionNumber}}</a> ({{.SizeBytes}} bytes)</li>
+    {{end}}
+  </ul>
+  {{end}}
+</section>
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "projectPublications"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manage publications · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a></p>
+<h1>Manage publications</h1>
+{{if .Revoked}}<p role="status">Publication revoked.</p>{{end}}
+{{if .Items}}
+<ul>
+  {{range .Items}}
+  <li>
+    {{if .RevokedAt}}{{.Title}}{{else}}<a href="/publications/{{.ID}}">{{.Title}}</a>{{end}}
+    · Published <time datetime="{{.PublishedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.PublishedAt.UTC.Format "2 Jan 2006, 15:04:05 UTC"}}</time>
+    {{if .RevokedAt}}
+    · Revoked <time datetime="{{.RevokedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{.RevokedAt.UTC.Format "2 Jan 2006, 15:04:05 UTC"}}</time>
+    {{else}}
+    <details>
+      <summary>Revoke publication</summary>
+      <p>The public page and its download links will stop working.</p>
+      <form method="post" action="/projects/{{$.Project.ID}}/publications/{{.ID}}/revoke">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <button type="submit">Revoke snapshot</button>
+      </form>
+    </details>
+    {{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}<p>No publications for this project.</p>{{end}}
+{{if .NextBefore}}<p><a href="/projects/{{.Project.ID}}/publications?before={{.NextBefore}}">Older publications</a></p>{{end}}
+</main>
+</body>
+</html>{{end}}

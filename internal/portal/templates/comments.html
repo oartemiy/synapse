@@ -1,0 +1,40 @@
+{{define "commentForm"}}
+<form method="post" action="{{.Action}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="request_id" value="{{.Key}}">
+  {{if .Revision}}<input type="hidden" name="revision" value="{{.Revision}}">
+  {{else}}<input type="hidden" name="version_number" value="{{.VersionNumber}}">{{end}}
+  <label for="comment-text">Comment on {{if .Revision}}revision {{.Revision}}{{else}}v{{.VersionNumber}}{{end}}</label>
+  <p id="comment-help">Up to 4000 characters. Everyone who can read this {{if .Revision}}page{{else}}file{{end}} can read your comment.</p>
+  <textarea id="comment-text" name="text" rows="4" cols="48" aria-describedby="comment-help" required>{{.Previous.Text}}</textarea>
+  <p><button type="submit">{{if .Message}}Confirm and post comment{{else}}Post comment{{end}}</button></p>
+</form>
+{{end}}
+
+{{define "discussion"}}
+<section id="discussion" aria-labelledby="discussion-heading">
+<h2 id="discussion-heading">Discussion</h2>
+{{if .CanComment}}{{template "commentForm" .}}{{end}}
+{{if .Latest}}<p><a href="{{.Latest}}">Latest comments</a></p>{{end}}
+{{range .Items}}
+<article id="comment-{{.ID}}">
+  <header><strong>{{.Author.Username}}</strong> · <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z"}}">{{.CreatedAt.Format "02 Jan 2006 15:04 UTC"}}</time>
+    · {{if .Revision}}revision {{.Revision}}{{else}}v{{.VersionNumber}}{{end}}
+    · <a href="{{$.Path}}?comment_at={{.ID}}#comment-{{.ID}}">Link to comment</a></header>
+  <p>{{range $i,$line := commentLines .Text}}{{if $i}}<br>{{end}}{{$line}}{{end}}</p>
+</article>
+{{else}}<p>{{if .Latest}}No older comments.{{else}}No comments yet.{{end}}</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Older comments</a></p>{{end}}
+</section>
+{{end}}
+
+{{define "commentRetry"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Review comment · Synapse</title></head>
+<body><main>
+<h1>Review comment</h1>
+<p role="alert">{{.Message}}</p>
+{{if .Previous.Revision}}<p>Draft for revision {{.Previous.Revision}}</p>{{else if .Previous.VersionNumber}}<p>Draft for v{{.Previous.VersionNumber}}</p>{{end}}
+<p><a href="{{.Path}}" target="_blank" rel="noopener">Open current material in a new tab</a></p>
+{{template "commentForm" .}}
+</main></body></html>{{end}}

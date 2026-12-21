@@ -117,17 +117,21 @@ func TestArtifactMoveConcurrentPublication(t *testing.T) {
 	defer cancel()
 	destination := blockedStore{BlobStore: f.other, saved: make(chan struct{}, 3), release: make(chan struct{})}
 	transferService := projects.NewWithStorage(f.repo, map[string]projects.BlobStore{"local": f.local, "second": destination})
-	startMove := func(actor acl.Principal) <-chan error {
-		finished := make(chan error, 1)
+	type moveResult struct {
+		file projects.Artifact
+		err  error
+	}
+	startMove := func(actor acl.Principal) <-chan moveResult {
+		finished := make(chan moveResult, 1)
 		go func() {
-			_, err := transferService.MoveArtifact(ctx, actor, project.ID, artifact.ID, target.ID)
-			finished <- err
+			file, err := transferService.MoveArtifact(ctx, actor, project.ID, artifact.ID, target.ID)
+			finished <- moveResult{file, err}
 		}()
 		select {
 		case <-destination.saved:
 			return finished
-		case err := <-finished:
-			t.Fatalf("move ended before staging: %v", err)
+		case result := <-finished:
+			t.Fatalf("move ended before staging: %v", result.err)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
@@ -140,16 +144,25 @@ func TestArtifactMoveConcurrentPublication(t *testing.T) {
 	if err := f.service.RevokeMembership(ctx, owner.Principal(), project.ID, editor.ID); err != nil {
 		t.Fatal(err)
 	}
+	name, description := "New label", "Updated during transfer"
+	if _, err := f.service.UpdateArtifact(ctx, owner.Principal(), project.ID, artifact.ID, projects.ArtifactPatch{
+		DisplayName: &name, Description: &description,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	close(destination.release)
-	if err := <-revoked; !errors.Is(err, projects.ErrNotFound) {
+	if err := (<-revoked).err; !errors.Is(err, projects.ErrNotFound) {
 		t.Fatalf("move by a revoked editor: %v", err)
 	}
-	firstErr, secondErr := <-first, <-second
-	if firstErr != nil {
-		firstErr, secondErr = secondErr, firstErr
+	winner, loser := <-first, <-second
+	if winner.err != nil {
+		winner, loser = loser, winner
 	}
-	if firstErr != nil || !errors.Is(secondErr, projects.ErrMoveConflict) {
-		t.Fatalf("expected one move and one conflict: %v, %v", firstErr, secondErr)
+	if winner.err != nil || !errors.Is(loser.err, projects.ErrMoveConflict) {
+		t.Fatalf("expected one move and one conflict: %v, %v", winner.err, loser.err)
+	}
+	if winner.file.DisplayName != name || winner.file.Description != description || winner.file.StorageID != target.ID {
+		t.Fatalf("move returned stale metadata: %+v", winner.file)
 	}
 	current, err := f.repo.FindUpload(ctx, project.ID, owner.ID, key)
 	if err != nil || current.StorageID != target.ID {

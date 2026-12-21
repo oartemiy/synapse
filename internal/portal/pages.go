@@ -1,7 +1,7 @@
 package portal
 
 import (
-	_ "embed"
+	"embed"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -10,15 +10,16 @@ import (
 	"github.com/oartemiy/synapse/internal/projects"
 )
 
-//go:embed pages.html
-var pages string
+//go:embed templates/*.html
+var viewFiles embed.FS
 
 //go:embed page-links.js
 var pageLinkScript []byte
 
 var views = template.Must(template.New("portal").Funcs(template.FuncMap{
-	"pagePath": projectPagePath,
-}).Parse(pages))
+	"pagePath":     projectPagePath,
+	"commentLines": commentLines,
+}).ParseFS(viewFiles, "templates/*.html"))
 
 func servePageLinkScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -59,14 +60,9 @@ type projectsView struct {
 }
 
 type projectView struct {
-	CSRF                 string
-	Project              projects.Project
-	Pages                []projects.PageSummary
-	CanEdit              bool
-	CanInvite            bool
-	CanPublish           bool
-	CanRevokePublication bool
-	Invited              bool
+	projects.ProjectPages
+	CSRF    string
+	Invited bool
 }
 
 func page(w http.ResponseWriter, status int, name string, data any) {

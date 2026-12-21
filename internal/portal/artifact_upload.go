@@ -1,8 +1,6 @@
 package portal
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"io"
 	"mime"
@@ -16,12 +14,6 @@ const (
 	maxUploadFieldBytes = 256
 	uploadBodyLimit     = projects.MaxArtifactBytes + 64*1024
 )
-
-func newUploadKey() string {
-	var token [16]byte
-	rand.Read(token[:])
-	return hex.EncodeToString(token[:])
-}
 
 func (p *handler) uploadArtifactAPI(w http.ResponseWriter, r *http.Request) {
 	p.uploadArtifact(w, r, false)

@@ -155,11 +155,41 @@ func (q *Queries) ListProjectPages(ctx context.Context, arg ListProjectPagesPara
 	return items, nil
 }
 
-const updatePage = `-- name: UpdatePage :execrows
+const pageEditState = `-- name: PageEditState :one
+SELECT revision, (title IS DISTINCT FROM $1::text OR content IS DISTINCT FROM $2::text)::boolean AS changed
+FROM pages WHERE project_id = $3 AND id = $4
+`
+
+type PageEditStateParams struct {
+	Title     string
+	Content   string
+	ProjectID pgtype.UUID
+	PageID    pgtype.UUID
+}
+
+type PageEditStateRow struct {
+	Revision int64
+	Changed  bool
+}
+
+func (q *Queries) PageEditState(ctx context.Context, arg PageEditStateParams) (PageEditStateRow, error) {
+	row := q.db.QueryRow(ctx, pageEditState,
+		arg.Title,
+		arg.Content,
+		arg.ProjectID,
+		arg.PageID,
+	)
+	var i PageEditStateRow
+	err := row.Scan(&i.Revision, &i.Changed)
+	return i, err
+}
+
+const updatePage = `-- name: UpdatePage :one
 UPDATE pages
 SET title = $1, content = $2, revision = revision + 1
 WHERE project_id = $3 AND id = $4
     AND revision = $5
+RETURNING revision
 `
 
 type UpdatePageParams struct {
@@ -171,15 +201,14 @@ type UpdatePageParams struct {
 }
 
 func (q *Queries) UpdatePage(ctx context.Context, arg UpdatePageParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updatePage,
+	row := q.db.QueryRow(ctx, updatePage,
 		arg.Title,
 		arg.Content,
 		arg.ProjectID,
 		arg.PageID,
 		arg.Revision,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
 }

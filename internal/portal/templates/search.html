@@ -1,0 +1,27 @@
+{{define "search"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Search · {{.Project.Name}}</title></head>
+<body><main>
+<p><a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / Search</p>
+<h1>Search materials</h1>
+<form method="get" action="/projects/{{.Project.ID}}/search" role="search">
+  <label for="search-query">Page title, page text, file label or filename</label>
+  <input type="search" id="search-query" name="q" value="{{.Query}}" required>
+  <button type="submit">Search</button>
+</form>
+{{if .Query}}
+<h2>Results</h2>
+{{if .Items}}
+<ol>
+{{range .Items}}
+  <li>
+    {{if eq .Kind "page"}}Page{{else}}File{{end}} · <a href="{{.Href}}">{{.Title}}</a>
+    {{if and .Filename (ne .Filename .Title)}} · {{.Filename}}{{end}}
+    {{if .Snippet}}<p>{{.Snippet}}</p>{{end}}
+  </li>
+{{end}}
+</ol>
+{{else}}<p>No matching materials.</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">More results</a></p>{{end}}
+{{end}}
+</main></body></html>{{end}}

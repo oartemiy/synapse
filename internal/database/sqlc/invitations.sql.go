@@ -27,8 +27,7 @@ SELECT
     role
 FROM
     consumed
-RETURNING
-    project_id
+RETURNING project_id, user_id, role
 `
 
 type AcceptProjectInvitationParams struct {
@@ -36,11 +35,11 @@ type AcceptProjectInvitationParams struct {
 	InviteeID pgtype.UUID
 }
 
-func (q *Queries) AcceptProjectInvitation(ctx context.Context, arg AcceptProjectInvitationParams) (pgtype.UUID, error) {
+func (q *Queries) AcceptProjectInvitation(ctx context.Context, arg AcceptProjectInvitationParams) (ProjectMembership, error) {
 	row := q.db.QueryRow(ctx, acceptProjectInvitation, arg.ID, arg.InviteeID)
-	var project_id pgtype.UUID
-	err := row.Scan(&project_id)
-	return project_id, err
+	var i ProjectMembership
+	err := row.Scan(&i.ProjectID, &i.UserID, &i.Role)
+	return i, err
 }
 
 const createProjectInvitation = `-- name: CreateProjectInvitation :one

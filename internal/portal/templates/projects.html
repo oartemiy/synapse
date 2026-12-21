@@ -1,0 +1,69 @@
+{{define "projects"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Projects · Synapse</title></head>
+<body>
+<main>
+<p><a href="/">Profile</a> · <a href="/publications">Public catalog</a></p>
+<h1>Projects</h1>
+<form method="post" action="/projects">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Project name <input name="name" maxlength="120" required></label>
+  <button type="submit">Create project</button>
+</form>
+{{if .Projects}}
+<ul>
+  {{range .Projects}}<li><a href="/projects/{{.ID}}">{{.Name}}</a></li>{{end}}
+</ul>
+{{else}}<p>No projects yet.</p>{{end}}
+<section>
+<h2>Invitations</h2>
+{{if .Invitations}}
+<ul>
+  {{range .Invitations}}
+  <li>
+    <form method="post" action="/project-invitations/{{.ID}}/accept">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <button type="submit">Accept invitation to {{.ProjectName}}</button>
+    </form>
+  </li>
+  {{end}}
+</ul>
+{{else}}<p>No pending invitations.</p>{{end}}
+</section>
+</main>
+</body>
+</html>{{end}}
+
+{{define "project"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Project.Name}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects">Projects</a></p>
+<h1>{{.Project.Name}}</h1>
+<p><a href="/projects/{{.Project.ID}}/search">Search materials</a></p>
+<p><a href="/projects/{{.Project.ID}}/activity">Activity</a></p>
+<p><a href="/projects/{{.Project.ID}}/artifacts">Artifacts</a></p>
+{{if .CanPublish}}<p><a href="/projects/{{.Project.ID}}/publications/new">Publish snapshot</a></p>{{end}}
+{{if .CanRevokePublication}}<p><a href="/projects/{{.Project.ID}}/publications">Manage publications</a></p>{{end}}
+<section>
+<h2>Pages</h2>
+{{if .CanEdit}}<p><a href="/projects/{{.Project.ID}}/pages/new">Create page</a></p>{{end}}
+{{if .Pages}}
+<ul>
+  {{range .Pages}}<li><a href="{{pagePath $.Project.ID .ID}}">{{.Title}}</a></li>{{end}}
+</ul>
+{{else}}<p>No pages yet.</p>{{end}}
+</section>
+{{if .CanInvite}}
+{{if .Invited}}<p role="status">Invitation sent.</p>{{end}}
+<form method="post" action="/projects/{{.Project.ID}}/invitations">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Invitee username <input name="username" pattern="[a-z][a-z0-9_]{2,31}" required></label>
+  <label>Project role <select name="role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select></label>
+  <button type="submit">Send invitation</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>{{end}}

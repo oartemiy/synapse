@@ -81,15 +81,20 @@ func (tx *projectTransaction) PageRevision(ctx context.Context, pageID string) (
 	return revision, lookupError(err)
 }
 
-func (tx *projectTransaction) UpdatePage(ctx context.Context, pageID string, draft projects.PageDraft, revision int64) error {
-	count, err := tx.queries.UpdatePage(ctx, db.UpdatePageParams{
+func (tx *projectTransaction) PageEditState(ctx context.Context, pageID string, draft projects.PageDraft) (revision int64, changed bool, err error) {
+	row, err := tx.queries.PageEditState(ctx, db.PageEditStateParams{ProjectID: tx.projectID, PageID: database.ParseID(pageID), Title: draft.Title, Content: draft.Content})
+	return row.Revision, row.Changed, lookupError(err)
+}
+
+func (tx *projectTransaction) UpdatePage(ctx context.Context, pageID string, draft projects.PageDraft, revision int64) (int64, error) {
+	next, err := tx.queries.UpdatePage(ctx, db.UpdatePageParams{
 		ProjectID: tx.projectID, PageID: database.ParseID(pageID),
 		Title: draft.Title, Content: draft.Content, Revision: revision,
 	})
-	if err == nil && count == 0 {
-		return projects.ErrPageConflict
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, projects.ErrPageConflict
 	}
-	return err
+	return next, err
 }
 
 func fromPageRow(row db.Page) projects.Page {

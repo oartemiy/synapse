@@ -24,13 +24,7 @@ func (s *Service) canUploadArtifact(ctx context.Context, actor acl.Principal, pr
 	if err != nil {
 		return err
 	}
-	if !acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.ReadArtifact) {
-		return ErrNotFound
-	}
-	if !acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.UploadArtifact) {
-		return ErrForbidden
-	}
-	return nil
+	return project.require(actor, acl.ReadArtifact, acl.UploadArtifact)
 }
 
 func (s *Service) UploadArtifact(ctx context.Context, actor acl.Principal, projectID string, upload ArtifactUpload) (Artifact, bool, error) {
@@ -41,11 +35,11 @@ func (s *Service) UploadArtifact(ctx context.Context, actor acl.Principal, proje
 }
 
 func (s *Service) AppendArtifactVersion(ctx context.Context, actor acl.Principal, projectID, artifactID string, upload ArtifactUpload) (Artifact, bool, error) {
-	current, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
+	current, rights, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
 	if err != nil {
 		return Artifact{}, false, err
 	}
-	if !acl.CanAccessProject(actor, current.OwnerID, current.Role, acl.UploadArtifact) {
+	if !rights.CanUploadVersion(upload.StorageID != "") {
 		return Artifact{}, false, ErrForbidden
 	}
 	return s.saveArtifactUpload(ctx, actor, projectID, current.ID, upload)
@@ -92,7 +86,7 @@ func (s *Service) saveArtifactUpload(ctx context.Context, actor acl.Principal, p
 		Filename: name, SizeBytes: source.size, Checksum: digest, CreatedBy: actor.ID,
 		UploadKey: upload.Key, Fingerprint: fingerprint[:],
 	}
-	return s.publishUpload(ctx, actor, projectID, &target, draft)
+	return s.publishUpload(ctx, actor, projectID, &target, draft, upload.StorageID != "")
 }
 
 func (s *Service) prepareUpload(ctx context.Context, projectID, actorID string, upload ArtifactUpload) (artifactCandidate, error) {
@@ -107,19 +101,27 @@ func (s *Service) prepareUpload(ctx context.Context, projectID, actorID string, 
 	return s.newArtifactCandidate(projectID, connection)
 }
 
-func (s *Service) publishUpload(ctx context.Context, actor acl.Principal, projectID string, target *artifactCandidate, draft ArtifactVersionDraft) (Artifact, bool, error) {
+func (s *Service) publishUpload(ctx context.Context, actor acl.Principal, projectID string, target *artifactCandidate, draft ArtifactVersionDraft, explicitStorage bool) (Artifact, bool, error) {
 	var result Artifact
 	var replay bool
 	err := s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadArtifact, acl.UploadArtifact, func(tx ProjectTransaction, canUpload bool) error {
-		if !canUpload {
+		if draft.ArtifactID != "" {
+			if err := checkVersionWrite(ctx, tx, actor, draft.ArtifactID, explicitStorage); err != nil {
+				return err
+			}
+		} else if !canUpload {
 			return ErrForbidden
 		}
 		previous, err := tx.FindUpload(ctx, actor.ID, draft.UploadKey)
 		switch {
 		case err == nil:
-			sameTarget := (draft.ArtifactID == "" && previous.VersionNumber == 1) ||
-				(previous.ID == draft.ArtifactID && previous.VersionNumber > 1)
-			if !sameTarget || !bytes.Equal(previous.Fingerprint, draft.Fingerprint) {
+			// The first upload has no artifact ID in its URL. Its replay must honor later restrictions.
+			if previous.ID != draft.ArtifactID {
+				if err := checkVersionWrite(ctx, tx, actor, previous.ID, explicitStorage); err != nil {
+					return err
+				}
+			}
+			if !draft.matches(previous) {
 				return ErrUploadConflict
 			}
 			result, replay = previous.Artifact, true
@@ -133,13 +135,57 @@ func (s *Service) publishUpload(ctx context.Context, actor acl.Principal, projec
 		if err := target.checkConnection(ctx, tx); err != nil {
 			return err
 		}
+		if !canUpload {
+			current, err := tx.SelectStorage(ctx, "")
+			if err != nil {
+				return err
+			}
+			if current.ID != draft.StorageID {
+				return ErrStorageSelection
+			}
+		}
 		result, err = tx.PublishArtifactVersion(ctx, draft)
-		// Keep the object when a successful insert is followed by an ambiguous commit.
-		target.keep = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		kind := acl.ArtifactVersionAdded
+		if result.VersionNumber == 1 {
+			kind = acl.ArtifactAdded
+		}
+		if err := tx.AppendEvent(ctx, Event{Kind: kind, ActorID: actor.ID, ArtifactID: result.ID, VersionNumber: result.VersionNumber}); err != nil {
+			return err
+		}
+		// A failed event insert rolls back the version. Only a subsequent COMMIT can be ambiguous.
+		target.keep = true
+		return nil
 	})
 	if err != nil {
 		return Artifact{}, false, err
 	}
 	return result, replay, nil
+}
+
+func (draft *ArtifactVersionDraft) matches(previous ArtifactRecord) bool {
+	if !bytes.Equal(previous.Fingerprint, draft.Fingerprint) {
+		return false
+	}
+	if draft.ArtifactID == "" {
+		return previous.VersionNumber == 1
+	}
+	return previous.ID == draft.ArtifactID && previous.VersionNumber > 1
+}
+
+func checkVersionWrite(ctx context.Context, tx ProjectTransaction, actor acl.Principal, artifactID string, explicitStorage bool) error {
+	file, err := tx.CurrentArtifact(ctx, artifactID, actor.ID)
+	if err != nil {
+		return err
+	}
+	rights := file.Rights(actor)
+	if !rights.Read {
+		return ErrNotFound
+	}
+	if !rights.CanUploadVersion(explicitStorage) {
+		return ErrForbidden
+	}
+	return nil
 }

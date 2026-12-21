@@ -1,0 +1,32 @@
+{{define "activity"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Activity · {{.Project.Name}}</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / Activity</p>
+<h1>Activity</h1>
+<p><a href="/projects/{{.Project.ID}}/activity">{{if .Older}}Latest events{{else}}Refresh{{end}}</a></p>
+{{if .Items}}
+<ol>
+{{range .Items}}
+  <li>
+    <time datetime="{{.RecordedAt.Format "2006-01-02T15:04:05Z"}}">{{.RecordedAt.Format "02 Jan 2006 · 15:04:05 UTC"}}</time>
+    <strong>{{.Actor.Username}}</strong> {{.Action}}
+    {{if .Object.Href}}<a href="{{.Object.Href}}">{{.Object.Label}}</a>
+    {{else if eq .Object.Type "publication"}}snapshot <code>{{.Object.ID}}</code>
+    {{else if ne .Type "member.joined"}}{{.Object.Label}}{{end}}
+    {{if .Object.Deleted}}(deleted){{end}}
+    {{if .Revision}}· revision {{.Revision}}{{end}}
+    {{if .VersionNumber}}· v{{.VersionNumber}}{{end}}
+    {{if .Subject}}for {{.Subject.Username}} ({{.RoleBefore}}) · {{.RuleBefore}} → {{.RuleAfter}}
+    {{else if .RoleAfter}}· {{if .RoleBefore}}{{.RoleBefore}} → {{end}}{{.RoleAfter}}
+    {{else if .RoleBefore}}· {{.RoleBefore}}{{end}}
+  </li>
+{{end}}
+</ol>
+{{else if .Older}}<p>No earlier events.</p>
+{{else}}<p>No activity yet.</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Older events</a></p>{{end}}
+</main>
+</body>
+</html>{{end}}

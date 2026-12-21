@@ -21,8 +21,12 @@ type artifactLink struct {
 	HistoryURL         string `json:"-"`
 }
 
+func artifactPath(projectID, artifactID string) string {
+	return "/projects/" + url.PathEscape(projectID) + "/artifacts/" + url.PathEscape(artifactID)
+}
+
 func linkToArtifact(artifact projects.Artifact) artifactLink {
-	path := "/projects/" + artifact.ProjectID + "/artifacts/" + artifact.ID
+	path := artifactPath(artifact.ProjectID, artifact.ID)
 	return artifactLink{
 		Artifact: artifact, DownloadURL: "/api" + path + "/download",
 		VersionDownloadURL: "/api" + path + "/versions/" + artifact.VersionID + "/download",

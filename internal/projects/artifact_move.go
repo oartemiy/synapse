@@ -9,11 +9,11 @@ import (
 )
 
 func (s *Service) MoveArtifact(ctx context.Context, actor acl.Principal, projectID, artifactID, storageID string) (Artifact, error) {
-	record, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
+	record, rights, err := s.artifactAccess(ctx, actor, projectID, artifactID, "")
 	if err != nil {
 		return Artifact{}, err
 	}
-	if !acl.CanAccessProject(actor, record.OwnerID, record.Role, acl.MoveArtifact) {
+	if !rights.Move {
 		return Artifact{}, ErrForbidden
 	}
 	if !compactID.MatchString(storageID) {
@@ -47,17 +47,21 @@ func (s *Service) MoveArtifact(ctx context.Context, actor acl.Principal, project
 	}
 
 	var moved Artifact
-	err = s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadArtifact, acl.MoveArtifact, func(tx ProjectTransaction, canMove bool) error {
-		if !canMove {
+	err = s.withLockedArtifact(ctx, actor, projectID, artifactID, func(tx ProjectTransaction, current ArtifactRelationship, rights acl.FileRights) error {
+		if !rights.Move {
 			return ErrForbidden
 		}
 		if err := target.checkConnection(ctx, tx); err != nil {
 			return err
 		}
-		var err error
-		moved, err = tx.MoveArtifact(ctx, record.ArtifactRecord, connection.ID, target.key)
-		target.keep = err == nil
-		return err
+		// Compare with the source we copied, but return the metadata seen under the lock.
+		if err := tx.MoveArtifact(ctx, record.ArtifactRecord, connection.ID, target.key); err != nil {
+			return err
+		}
+		target.keep = true
+		moved = current.Artifact
+		moved.StorageID = connection.ID
+		return nil
 	})
 	if err != nil {
 		return Artifact{}, err

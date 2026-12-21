@@ -16,9 +16,19 @@ type ActivePublication struct {
 }
 
 type Artifact struct {
-	ID        pgtype.UUID
-	ProjectID pgtype.UUID
-	CreatedAt pgtype.Timestamptz
+	ID          pgtype.UUID
+	ProjectID   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+	DisplayName string
+	Description string
+	DeletedAt   pgtype.Timestamptz
+}
+
+type ArtifactPermission struct {
+	ProjectID  pgtype.UUID
+	ArtifactID pgtype.UUID
+	UserID     pgtype.UUID
+	Access     string
 }
 
 type ArtifactVersion struct {
@@ -35,6 +45,20 @@ type ArtifactVersion struct {
 	CreatedAt          pgtype.Timestamptz
 	UploadKey          pgtype.UUID
 	RequestFingerprint []byte
+}
+
+type Comment struct {
+	ID            pgtype.UUID
+	Seq           int64
+	ProjectID     pgtype.UUID
+	PageID        pgtype.UUID
+	ArtifactID    pgtype.UUID
+	Revision      pgtype.Int8
+	VersionNumber pgtype.Int8
+	AuthorID      pgtype.UUID
+	Body          string
+	CreatedAt     pgtype.Timestamptz
+	RequestID     pgtype.UUID
 }
 
 type OidcAccessToken struct {
@@ -83,6 +107,25 @@ type Project struct {
 	Name      string
 	OwnerID   pgtype.UUID
 	CreatedAt pgtype.Timestamptz
+}
+
+type ProjectEvent struct {
+	ProjectID     pgtype.UUID
+	Seq           int64
+	EventID       pgtype.UUID
+	RecordedAt    pgtype.Timestamptz
+	Kind          string
+	ActorID       pgtype.UUID
+	PageID        pgtype.UUID
+	Revision      pgtype.Int8
+	ArtifactID    pgtype.UUID
+	VersionNumber pgtype.Int8
+	PublicationID pgtype.UUID
+	SubjectUserID pgtype.UUID
+	RuleBefore    pgtype.Text
+	RuleAfter     pgtype.Text
+	RoleBefore    pgtype.Text
+	RoleAfter     pgtype.Text
 }
 
 type ProjectInvitation struct {

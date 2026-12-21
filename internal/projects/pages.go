@@ -18,7 +18,6 @@ var (
 	ErrInvalidPage      = errors.New("page title must be 1–120 characters on one line and text must fit in 64 KiB")
 	ErrPagePrecondition = errors.New("the current page revision is required")
 	ErrPageConflict     = errors.New("the page has changed since it was opened")
-	pageLineEndings     = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 )
 
 type Page struct {
@@ -46,8 +45,8 @@ type PageVersion struct {
 
 type ProjectPages struct {
 	Project
-	Pages   []PageSummary
-	CanEdit bool
+	Pages                                                []PageSummary
+	CanEdit, CanInvite, CanPublish, CanRevokePublication bool
 }
 
 type PageAccess struct {
@@ -60,12 +59,15 @@ func (s *Service) ListPages(ctx context.Context, actor acl.Principal, projectID 
 	if err != nil {
 		return ProjectPages{}, err
 	}
-	if !acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.ReadPage) {
+	if !row.can(actor, acl.ReadPage) {
 		return ProjectPages{}, ErrNotFound
 	}
 	return ProjectPages{
 		Project: row.Project, Pages: row.Pages,
-		CanEdit: acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.EditPage),
+		CanEdit:              row.can(actor, acl.EditPage),
+		CanInvite:            row.can(actor, acl.ManageProjectMembers),
+		CanPublish:           row.can(actor, acl.PublishProject),
+		CanRevokePublication: row.can(actor, acl.RevokePublication),
 	}, nil
 }
 
@@ -112,7 +114,10 @@ func (s *Service) CreatePage(ctx context.Context, actor acl.Principal, projectID
 		}
 		var err error
 		created, err = tx.CreatePage(ctx, value)
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.PageCreated, ActorID: actor.ID, PageID: created.ID, Revision: created.Revision})
 	})
 	if err != nil {
 		return Page{}, err
@@ -126,7 +131,7 @@ func (s *Service) UpdatePage(ctx context.Context, actor acl.Principal, projectID
 	}
 	value, validationErr := normalizePageDraft(draft)
 	return s.withLockedProjectAccess(ctx, actor, projectID, acl.ReadPage, acl.EditPage, func(tx ProjectTransaction, canEdit bool) error {
-		revision, err := tx.PageRevision(ctx, pageID)
+		revision, changed, err := tx.PageEditState(ctx, pageID, value)
 		if err != nil {
 			return err
 		}
@@ -142,13 +147,20 @@ func (s *Service) UpdatePage(ctx context.Context, actor acl.Principal, projectID
 		if expected.PageID != pageID || expected.Revision != revision {
 			return ErrPageConflict
 		}
-		return tx.UpdatePage(ctx, pageID, value, revision)
+		if !changed {
+			return nil
+		}
+		next, err := tx.UpdatePage(ctx, pageID, value, revision)
+		if err != nil {
+			return err
+		}
+		return tx.AppendEvent(ctx, Event{Kind: acl.PageUpdated, ActorID: actor.ID, PageID: pageID, Revision: next})
 	})
 }
 
 func normalizePageDraft(draft PageDraft) (PageDraft, error) {
 	draft.Title = strings.TrimSpace(draft.Title)
-	draft.Content = pageLineEndings.Replace(draft.Content)
+	draft.Content = lineEndings.Replace(draft.Content)
 	if draft.Title == "" || !utf8.ValidString(draft.Title) || utf8.RuneCountInString(draft.Title) > PageTitleLimit ||
 		!utf8.ValidString(draft.Content) || len(draft.Content) > PageContentLimit ||
 		strings.ContainsAny(draft.Title, "\x00\r\n") || strings.ContainsRune(draft.Content, 0) {
