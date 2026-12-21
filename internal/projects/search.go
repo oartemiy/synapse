@@ -3,7 +3,6 @@ package projects
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -38,16 +37,14 @@ type SearchResults struct {
 }
 
 func parseSearch(text, limit, cursor string) (SearchQuery, error) {
-	q := SearchQuery{Text: strings.TrimSpace(text), Limit: 20}
+	q := SearchQuery{Text: strings.TrimSpace(text)}
 	if q.Text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(q.Text) > 120 || strings.IndexFunc(text, unicode.IsControl) >= 0 {
 		return SearchQuery{}, ErrInvalid
 	}
-	if limit != "" {
-		n, err := strconv.ParseInt(limit, 10, 32)
-		if err != nil || n < 1 || n > 50 {
-			return SearchQuery{}, ErrInvalid
-		}
-		q.Limit = int32(n)
+	var err error
+	q.Limit, err = pageSize(limit, 20, 50)
+	if err != nil {
+		return SearchQuery{}, err
 	}
 	if cursor != "" {
 		q.BeforeKind, q.BeforeID, _ = strings.Cut(cursor, ".")
@@ -67,13 +64,13 @@ func (s *Service) Search(ctx context.Context, actor acl.Principal, projectID, te
 	if err != nil {
 		return SearchResults{}, err
 	}
-	if !acl.CanAccessProject(actor, rel.OwnerID, rel.Role, acl.ReadProject) {
+	if !rel.can(actor, acl.ReadProject) {
 		return SearchResults{}, ErrNotFound
 	}
 	// SQL applies visibility before LIMIT. Fail closed if a new policy diverges.
 	for i := range items {
 		item := &items[i]
-		if item.Kind == SearchPage && acl.CanAccessProject(actor, rel.OwnerID, rel.Role, acl.ReadPage) {
+		if item.Kind == SearchPage && rel.can(actor, acl.ReadPage) {
 			continue
 		}
 		if item.Kind == SearchArtifact && acl.ArtifactRights(actor, rel.OwnerID, rel.Role, item.Rule).Read {

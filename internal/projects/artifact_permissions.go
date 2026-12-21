@@ -23,7 +23,7 @@ type ArtifactPatch struct {
 	Description *string `json:"description"`
 }
 
-func (a *ArtifactRelationship) rights(actor acl.Principal) acl.FileRights {
+func (a *ArtifactRelationship) Rights(actor acl.Principal) acl.FileRights {
 	return acl.ArtifactRights(actor, a.OwnerID, a.Role, a.Rule)
 }
 
@@ -35,7 +35,7 @@ func (s *Service) withLockedArtifact(ctx context.Context, actor acl.Principal, p
 		if err != nil {
 			return err
 		}
-		rights := file.rights(actor)
+		rights := file.Rights(actor)
 		if !rights.Read {
 			return ErrNotFound
 		}

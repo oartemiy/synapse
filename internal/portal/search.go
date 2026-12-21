@@ -28,7 +28,7 @@ func (p *handler) search(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, projectID := session.Principal(), r.PathValue("project")
 	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
+	if err != nil || !validQueryValues(values, "q", "cursor", "limit") {
 		projectError(w, projects.ErrInvalid)
 		return
 	}
@@ -41,8 +41,8 @@ func (p *handler) search(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusOK, "search", searchView{Project: project})
 		return
 	}
-	for name, params := range values {
-		if (name != "q" && name != "limit" && name != "cursor") || len(params) != 1 || params[0] == "" {
+	for name := range values {
+		if name != "q" && name != "limit" && name != "cursor" {
 			projectError(w, projects.ErrInvalid)
 			return
 		}
@@ -58,7 +58,7 @@ func (p *handler) search(w http.ResponseWriter, r *http.Request) {
 		item := &result.Items[i]
 		path := projectPagePath(result.Project.ID, item.ID)
 		if item.Kind == projects.SearchArtifact {
-			path = base + "/artifacts/" + item.ID + "/versions"
+			path = artifactPath(result.Project.ID, item.ID) + "/versions"
 		}
 		view.Items = append(view.Items, searchHit{SearchItem: *item, Href: path})
 	}

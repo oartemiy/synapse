@@ -13,7 +13,7 @@ import (
 const (
 	activityAPI        = "GET /api/projects/{project}/activity"
 	searchAPI          = "GET /api/projects/{project}/search"
-	pageBodyLimit      = 512 * 1024
+	largeFormLimit     = 512 * 1024
 	createPageForm     = "POST /projects/{project}/pages"
 	updatePageForm     = "POST /projects/{project}/pages/{page}/edit"
 	newPageForm        = "GET /projects/{project}/pages/new"
@@ -38,87 +38,120 @@ func Register(
 		cfg: cfg, ids: ids, projects: projectService,
 		oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://"), artifactWrites: make(chan struct{}, 4),
 	}
-	handle := func(pattern string, handler http.HandlerFunc) {
-		mount(pattern, handler)
-	}
-	pageWrite := func(pattern string, handler http.HandlerFunc) {
-		mux.Handle(pattern, http.MaxBytesHandler(handler, pageBodyLimit))
-	}
+	routes := portalRoutes{handler: p, mux: mux, mount: mount}
+	routes.accountRoutes()
+	routes.projectRoutes()
+	routes.pageRoutes()
+	routes.artifactRoutes()
+	routes.publicationRoutes()
+	routes.commentRoutes()
+}
+
+type portalRoutes struct {
+	*handler
+	mux   *http.ServeMux
+	mount func(string, http.Handler)
+}
+
+func (p portalRoutes) handle(pattern string, h http.HandlerFunc) {
+	p.mount(pattern, h)
+}
+
+func (p portalRoutes) write(pattern string, h http.HandlerFunc, limit int64) {
+	p.mux.Handle(pattern, http.MaxBytesHandler(h, limit))
+}
+
+func (p portalRoutes) accountRoutes() {
+	p.handle("GET /{$}", p.home)
+	p.handle("GET /login", p.loginPage)
+	p.handle("POST /login", p.login)
+	p.handle("GET /register", p.registrationPage)
+	p.handle("POST /register", p.registerForm)
+	p.handle("POST /api/register", p.registerAPI)
+	p.handle("POST /logout", p.logout)
+	p.handle("GET /api/me", p.me)
+	p.handle("GET "+provider.LoginPath, p.authorize)
+	p.handle("POST /oidc/consent", p.consent)
+	p.handle("GET /authorize", p.startAuthorization)
+	p.handle("GET "+provider.CallbackPath, p.authorizationCallback)
+}
+
+func (p portalRoutes) projectRoutes() {
+	p.handle("GET /projects", p.projectsPage)
+	p.handle("POST /projects", p.createProjectForm)
+	p.handle("GET /projects/{project}", p.projectPage)
+	p.handle(activityAPI, p.activity)
+	p.handle(searchAPI, p.search)
+	p.handle("GET /projects/{project}/search", p.search)
+	p.handle("GET /projects/{project}/activity", p.activity)
+	p.handle("POST /projects/{project}/invitations", p.inviteForm)
+	p.handle("POST /project-invitations/{invitation}/accept", p.acceptInvitationForm)
+	p.handle("GET /api/projects", p.listProjects)
+	p.handle("POST /api/projects", p.createProject)
+	p.handle("GET /api/projects/{project}", p.getProject)
+	p.handle("POST /api/projects/{project}/invitations", p.inviteAPI)
+	p.handle("GET /api/project-invitations", p.listInvitationsAPI)
+	p.handle("POST /api/project-invitations/{invitation}/accept", p.acceptInvitationAPI)
+	p.handle("PUT /api/projects/{project}/members/{user}", p.updateProjectMember)
+	p.handle("DELETE /api/projects/{project}/members/{user}", p.revokeProjectMembership)
+}
+
+func (p portalRoutes) pageRoutes() {
+	p.handle(newPageForm, p.newPage)
+	p.handle("GET /projects/{project}/pages/{page}", p.readPage)
+	p.handle(editPageForm, p.editPage)
+	p.handle("GET "+PageLinkScriptPath, servePageLinkScript)
+	p.write(createPageForm, p.createPageForm, largeFormLimit)
+	p.write(updatePageForm, p.updatePageForm, largeFormLimit)
+	p.handle("GET /api/projects/{project}/pages", p.listPagesAPI)
+	p.handle("GET /api/projects/{project}/pages/{page}", p.getPageAPI)
+	p.write("POST /api/projects/{project}/pages", p.createPageAPI, largeFormLimit)
+	p.write("PUT /api/projects/{project}/pages/{page}", p.updatePageAPI, largeFormLimit)
+}
+
+func (p portalRoutes) artifactRoutes() {
+	p.handle("DELETE /api/projects/{project}/artifacts/{artifact}", p.deleteArtifact)
+	p.handle("POST /projects/{project}/artifacts/{artifact}/delete", p.deleteArtifact)
+	p.handle("GET /projects/{project}/artifacts", p.artifactsPage)
+	p.mux.Handle("POST /projects/{project}/artifacts", artifactTransfer(p.uploadArtifactForm, uploadBodyLimit))
+	p.handle("POST /projects/{project}/pages/{page}/attachments", p.attachArtifactForm)
+	p.handle("GET /api/projects/{project}/storages", p.listStorages)
+	p.handle("GET /api/projects/{project}/artifacts", p.listArtifacts)
+	p.mux.Handle("POST /api/projects/{project}/artifacts", artifactTransfer(p.uploadArtifactAPI, uploadBodyLimit))
+	p.handle("GET /api/projects/{project}/pages/{page}/attachments", p.listArtifacts)
+	p.handle("PUT /api/projects/{project}/pages/{page}/attachments/{artifact}", p.attachArtifactAPI)
+	p.mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/download", artifactTransfer(p.downloadArtifact, 0))
+	p.handle("GET /projects/{project}/artifacts/{artifact}/versions", p.artifactVersionsPage)
+	p.handle("GET /api/projects/{project}/artifacts/{artifact}/versions", p.listArtifactVersions)
+	p.handle("GET /api/projects/{project}/artifacts/{artifact}/permissions", p.filePermissions)
+	p.handle("PUT /api/projects/{project}/artifacts/{artifact}/permissions/{user}", p.changeFilePermission)
+	p.handle("DELETE /api/projects/{project}/artifacts/{artifact}/permissions/{user}", p.changeFilePermission)
+	p.handle("POST /projects/{project}/artifacts/{artifact}/permissions/{user}", p.changeFilePermission)
+	p.write("PATCH /api/projects/{project}/artifacts/{artifact}", p.updateArtifact, largeFormLimit)
+	p.write("POST /projects/{project}/artifacts/{artifact}/details", p.updateArtifact, largeFormLimit)
+	p.mux.Handle("POST /projects/{project}/artifacts/{artifact}/versions", artifactTransfer(p.uploadArtifactForm, uploadBodyLimit))
+	p.mux.Handle("POST /api/projects/{project}/artifacts/{artifact}/versions", artifactTransfer(p.uploadArtifactAPI, uploadBodyLimit))
+	p.mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/versions/{version}/download", artifactTransfer(p.downloadArtifact, 0))
+	p.mux.Handle("POST /projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactForm, moveBodyLimit))
+	p.mux.Handle("PUT /api/projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactAPI, moveBodyLimit))
+}
+
+func (p portalRoutes) publicationRoutes() {
+	p.handle("GET /projects/{project}/publications/new", p.newPublication)
+	p.handle("GET /projects/{project}/publications", p.projectPublications)
+	p.write("POST /projects/{project}/publications/{publication}/revoke", p.revokePublicationForm, largeFormLimit)
+	p.handle("DELETE /api/projects/{project}/publications/{publication}", p.revokePublicationAPI)
+	p.write("POST /projects/{project}/publications", p.publishProjectForm, largeFormLimit)
+	p.write("POST /api/projects/{project}/publications", p.publishProjectAPI, largeFormLimit)
+	p.handle("GET /publications", p.publicationCatalog)
+	p.handle("GET /publications/{publication}", p.readPublication)
+	p.mux.Handle("GET /publications/{publication}/pages/{page}/files/{version}/download", artifactTransfer(p.downloadPublishedFile, 0))
+}
+
+func (p portalRoutes) commentRoutes() {
 	for _, path := range []string{"/projects/{project}/pages/{page}/comments", "/projects/{project}/artifacts/{artifact}/comments"} {
-		handle("GET /api"+path, p.listComments)
-		mux.Handle("POST /api"+path, http.MaxBytesHandler(http.HandlerFunc(p.createComment), 64*1024))
-		mux.Handle("POST "+path, http.MaxBytesHandler(http.HandlerFunc(p.commentForm), 64*1024))
+		p.handle("GET /api"+path, p.listComments)
+		p.write("POST /api"+path, p.createComment, 64*1024)
+		p.write("POST "+path, p.commentForm, 64*1024)
 	}
-	handle("GET /{$}", p.home)
-	handle("GET /login", p.loginPage)
-	handle("POST /login", p.login)
-	handle("GET /register", p.registrationPage)
-	handle("POST /register", p.registerForm)
-	handle("POST /api/register", p.registerAPI)
-	handle("POST /logout", p.logout)
-	handle("GET /projects", p.projectsPage)
-	handle("POST /projects", p.createProjectForm)
-	handle("GET /projects/{project}", p.projectPage)
-	handle(activityAPI, p.activity)
-	handle(searchAPI, p.search)
-	handle("GET /projects/{project}/search", p.search)
-	handle("GET /projects/{project}/activity", p.activity)
-	handle("DELETE /api/projects/{project}/artifacts/{artifact}", p.deleteArtifact)
-	handle("POST /projects/{project}/artifacts/{artifact}/delete", p.deleteArtifact)
-	handle("GET /projects/{project}/publications/new", p.newPublication)
-	handle("GET /projects/{project}/publications", p.projectPublications)
-	pageWrite("POST /projects/{project}/publications/{publication}/revoke", p.revokePublicationForm)
-	handle("DELETE /api/projects/{project}/publications/{publication}", p.revokePublicationAPI)
-	pageWrite("POST /projects/{project}/publications", p.publishProjectForm)
-	pageWrite("POST /api/projects/{project}/publications", p.publishProjectAPI)
-	handle("GET /publications", p.publicationCatalog)
-	handle("GET /publications/{publication}", p.readPublication)
-	mux.Handle("GET /publications/{publication}/pages/{page}/files/{version}/download", artifactTransfer(p.downloadPublishedFile, 0))
-	handle(newPageForm, p.newPage)
-	handle("GET /projects/{project}/pages/{page}", p.readPage)
-	handle(editPageForm, p.editPage)
-	handle("GET "+PageLinkScriptPath, servePageLinkScript)
-	handle("GET /projects/{project}/artifacts", p.artifactsPage)
-	mux.Handle("POST /projects/{project}/artifacts", artifactTransfer(p.uploadArtifactForm, uploadBodyLimit))
-	handle("POST /projects/{project}/pages/{page}/attachments", p.attachArtifactForm)
-	handle("GET /api/projects/{project}/storages", p.listStorages)
-	handle("GET /api/projects/{project}/artifacts", p.listArtifacts)
-	mux.Handle("POST /api/projects/{project}/artifacts", artifactTransfer(p.uploadArtifactAPI, uploadBodyLimit))
-	handle("GET /api/projects/{project}/pages/{page}/attachments", p.listArtifacts)
-	handle("PUT /api/projects/{project}/pages/{page}/attachments/{artifact}", p.attachArtifactAPI)
-	mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/download", artifactTransfer(p.downloadArtifact, 0))
-	handle("GET /projects/{project}/artifacts/{artifact}/versions", p.artifactVersionsPage)
-	handle("GET /api/projects/{project}/artifacts/{artifact}/versions", p.listArtifactVersions)
-	handle("GET /api/projects/{project}/artifacts/{artifact}/permissions", p.filePermissions)
-	handle("PUT /api/projects/{project}/artifacts/{artifact}/permissions/{user}", p.changeFilePermission)
-	handle("DELETE /api/projects/{project}/artifacts/{artifact}/permissions/{user}", p.changeFilePermission)
-	handle("POST /projects/{project}/artifacts/{artifact}/permissions/{user}", p.changeFilePermission)
-	pageWrite("PATCH /api/projects/{project}/artifacts/{artifact}", p.updateArtifact)
-	pageWrite("POST /projects/{project}/artifacts/{artifact}/details", p.updateArtifact)
-	mux.Handle("POST /projects/{project}/artifacts/{artifact}/versions", artifactTransfer(p.uploadArtifactForm, uploadBodyLimit))
-	mux.Handle("POST /api/projects/{project}/artifacts/{artifact}/versions", artifactTransfer(p.uploadArtifactAPI, uploadBodyLimit))
-	mux.Handle("GET /api/projects/{project}/artifacts/{artifact}/versions/{version}/download", artifactTransfer(p.downloadArtifact, 0))
-	mux.Handle("POST /projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactForm, moveBodyLimit))
-	mux.Handle("PUT /api/projects/{project}/artifacts/{artifact}/storage", artifactTransfer(p.moveArtifactAPI, moveBodyLimit))
-	pageWrite(createPageForm, p.createPageForm)
-	pageWrite(updatePageForm, p.updatePageForm)
-	handle("POST /projects/{project}/invitations", p.inviteForm)
-	handle("POST /project-invitations/{invitation}/accept", p.acceptInvitationForm)
-	handle("GET /api/me", p.me)
-	handle("GET /api/projects", p.listProjects)
-	handle("POST /api/projects", p.createProject)
-	handle("GET /api/projects/{project}", p.getProject)
-	handle("GET /api/projects/{project}/pages", p.listPagesAPI)
-	handle("GET /api/projects/{project}/pages/{page}", p.getPageAPI)
-	pageWrite("POST /api/projects/{project}/pages", p.createPageAPI)
-	pageWrite("PUT /api/projects/{project}/pages/{page}", p.updatePageAPI)
-	handle("POST /api/projects/{project}/invitations", p.inviteAPI)
-	handle("GET /api/project-invitations", p.listInvitationsAPI)
-	handle("POST /api/project-invitations/{invitation}/accept", p.acceptInvitationAPI)
-	handle("PUT /api/projects/{project}/members/{user}", p.updateProjectMember)
-	handle("DELETE /api/projects/{project}/members/{user}", p.revokeProjectMembership)
-	handle("GET "+provider.LoginPath, p.authorize)
-	handle("POST /oidc/consent", p.consent)
-	handle("GET /authorize", p.startAuthorization)
-	handle("GET "+provider.CallbackPath, p.authorizationCallback)
 }

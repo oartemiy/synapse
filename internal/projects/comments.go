@@ -75,7 +75,7 @@ func normalizeComment(text string) (string, error) {
 	if !utf8.ValidString(text) {
 		return "", ErrInvalid
 	}
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	text = lineEndings.Replace(text)
 	visible := false
 	for _, r := range text {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {
@@ -92,40 +92,72 @@ func normalizeComment(text string) (string, error) {
 	return text, nil
 }
 
+// CommentWriter operates in the transaction that locked the target project.
+type CommentWriter interface {
+	FindCommentRequest(ctx context.Context, userID, key string) (CommentTarget, Comment, error)
+	InsertComment(ctx context.Context, target CommentTarget, userID, key string, draft CommentDraft) (Comment, error)
+}
+
+type commentRequest struct {
+	target      CommentTarget
+	author, key string
+	draft       CommentDraft
+}
+
+func (r *commentRequest) validate() error {
+	text, err := normalizeComment(r.draft.Text)
+	if err != nil || !compactID.MatchString(r.key) {
+		return ErrInvalid
+	}
+	if r.target.PageID != "" {
+		if r.draft.Revision <= 0 || r.draft.VersionNumber != 0 {
+			return ErrInvalid
+		}
+	} else if r.draft.VersionNumber <= 0 || r.draft.Revision != 0 {
+		return ErrInvalid
+	}
+	r.draft.Text = text
+	return nil
+}
+
+// Check replay before freshness. A successful request stays valid after a new version.
+func (r *commentRequest) save(ctx context.Context, tx CommentWriter, revision, version int64) (Comment, bool, error) {
+	target, prev, err := tx.FindCommentRequest(ctx, r.author, r.key)
+	if err == nil {
+		if target != r.target || prev.CommentDraft != r.draft {
+			return Comment{}, false, ErrCommentKey
+		}
+		return prev, false, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return Comment{}, false, err
+	}
+	if r.draft.Revision != revision || r.draft.VersionNumber != version {
+		return Comment{}, false, ErrMaterialChanged
+	}
+	result, err := tx.InsertComment(ctx, r.target, r.author, r.key, r.draft)
+	return result, err == nil, err
+}
+
 // CreateComment returns created=false on an authorized replay, including after a new version.
 func (s *Service) CreateComment(ctx context.Context, actor acl.Principal, t CommentTarget, key string, draft CommentDraft) (Comment, bool, error) {
 	if !t.valid() {
 		return Comment{}, false, ErrNotFound
 	}
+	req := commentRequest{target: t, author: actor.ID, key: key, draft: draft}
+	// Normalize outside the lock, but report invalid input only after authorization.
+	validationErr := req.validate()
 	var result Comment
 	var created bool
-	save := func(tx ProjectTransaction, allowed bool, revision, version int64) error {
+	save := func(tx CommentWriter, allowed bool, revision, version int64) error {
 		if !allowed {
 			return ErrForbidden
 		}
-		text, err := normalizeComment(draft.Text)
-		if err != nil || !compactID.MatchString(key) ||
-			(t.PageID != "" && (draft.Revision <= 0 || draft.VersionNumber != 0)) ||
-			(t.ArtifactID != "" && (draft.VersionNumber <= 0 || draft.Revision != 0)) {
-			return ErrInvalid
+		if validationErr != nil {
+			return validationErr
 		}
-		draft.Text = text
-		target, prev, err := tx.FindCommentRequest(ctx, actor.ID, key)
-		if err == nil {
-			if target != t || prev.CommentDraft != draft {
-				return ErrCommentKey
-			}
-			result = prev
-			return nil
-		}
-		if !errors.Is(err, ErrNotFound) {
-			return err
-		}
-		if draft.Revision != revision || draft.VersionNumber != version {
-			return ErrMaterialChanged
-		}
-		result, err = tx.InsertComment(ctx, t, actor.ID, key, draft)
-		created = err == nil
+		var err error
+		result, created, err = req.save(ctx, tx, revision, version)
 		return err
 	}
 	var err error
@@ -138,8 +170,8 @@ func (s *Service) CreateComment(ctx context.Context, actor acl.Principal, t Comm
 			return save(tx, allowed, n, 0)
 		})
 	} else {
-		err = s.withLockedArtifact(ctx, actor, t.ProjectID, t.ArtifactID, func(tx ProjectTransaction, file ArtifactRelationship, _ acl.FileRights) error {
-			return save(tx, acl.CanAccessProject(actor, file.OwnerID, file.Role, acl.CommentMaterial), 0, file.VersionNumber)
+		err = s.withLockedArtifact(ctx, actor, t.ProjectID, t.ArtifactID, func(tx ProjectTransaction, file ArtifactRelationship, rights acl.FileRights) error {
+			return save(tx, rights.Comment, 0, file.VersionNumber)
 		})
 	}
 	if err != nil {

@@ -1,9 +1,10 @@
 // The shared fixture creates a project, three file versions and a public snapshot.
 const assert = require('node:assert/strict');
+const { queryDatabase, restartDatabase } = require('./browser-compose.cjs');
 const { run } = require('./artifacts-browser-check.cjs');
 
 async function checkSearch({ owner, editor, viewer, outsider, anonymous, projectURL, api, directURL,
-  csrf, backend, compose }) {
+  csrf, backend }) {
   const html = projectURL + '/search';
   const rest = api + '/search';
   const headers = { 'X-CSRF-Token': csrf };
@@ -66,16 +67,13 @@ async function checkSearch({ owner, editor, viewer, outsider, anonymous, project
   }
   assert.equal((await viewer.request.get(directURL)).status(), 404);
   // Verify the same deny and project data after a full restart, before granting access again.
-  const fingerprint = () => compose(['exec', '-T', 'db', 'psql', '-X', '-U', 'synapse', '-d', 'synapse', '-Atc',
+  const fingerprint = () => queryDatabase(
     `SELECT (SELECT md5(jsonb_agg(a ORDER BY project_id,artifact_id,user_id)::text) FROM artifact_permissions a),
             (SELECT md5(jsonb_agg(c ORDER BY id)::text) FROM comments c),
-            (SELECT md5(jsonb_agg(e ORDER BY event_id)::text) FROM project_events e)`], 'pipe').toString().trim();
+            (SELECT md5(jsonb_agg(e ORDER BY event_id)::text) FROM project_events e)`);
   const before = fingerprint();
   assert.match(before, /^[0-9a-f]{32}\|/);
-  compose(['stop', 'portal']);
-  compose(['restart', 'db']);
-  compose(['up', '-d', '--no-build', '--wait', 'db']);
-  compose(['up', '-d', '--no-build', '--wait', 'portal']);
+  restartDatabase();
   assert.equal(fingerprint(), before);
   assert.deepEqual(await (await viewer.request.get(url(rest, 'таблиц'))).json(), { items: [] });
   for (const user of [editor, owner]) {

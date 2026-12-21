@@ -1,0 +1,75 @@
+{{define "login"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · Synapse</title></head>
+<body>
+<main>
+<h1>Sign in to Synapse</h1>
+<p><a href="/publications">Public catalog</a></p>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/login">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="request_id" value="{{.RequestID}}">
+  <p><label>Username <input name="username" autocomplete="username" required autofocus></label></p>
+  <p><label>Password <input type="password" name="password" autocomplete="current-password" required></label></p>
+  <button type="submit">Sign in</button>
+</form>
+<p><a href="/register">Create an account</a></p>
+</main>
+</body>
+</html>{{end}}
+{{define "profile"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Profile · Synapse</title></head>
+<body>
+<main>
+<h1>{{.User.Username}}</h1>
+<dl><dt>Account ID</dt><dd><code>{{.User.ID}}</code></dd></dl>
+<p><a href="/projects">Projects</a></p>
+<p><a href="{{.HubURL}}">Open JupyterHub</a></p>
+<form method="post" action="/logout">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <button type="submit">Sign out</button>
+</form>
+</main>
+</body>
+</html>{{end}}
+
+{{define "consent"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize client · Synapse</title></head>
+<body>
+<main>
+<h1>Authorize {{.ClientID}}</h1>
+<p>Allow this client to access the following as {{.User.Username}}?</p>
+<ul>
+  {{if .ReadProjects}}<li>List projects you can access.</li>{{end}}
+  {{if .ReadPages}}<li>Read pages in projects you can access.</li>{{end}}
+</ul>
+<form method="post" action="/oidc/consent">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="request_id" value="{{.RequestID}}">
+  <input type="hidden" name="proof" value="{{.ConsentProof}}">
+  <button name="decision" value="allow" type="submit">Allow</button>
+  <button name="decision" value="deny" type="submit">Deny</button>
+</form>
+</main>
+</body>
+</html>{{end}}
+
+{{define "register"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create an account · Synapse</title></head>
+<body>
+<main>
+<h1>Create an account</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/register">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <p><label>Username <input name="username" autocomplete="username" pattern="[a-z][a-z0-9_]{2,31}" required></label></p>
+  <p><label>Password <input type="password" name="password" autocomplete="new-password" minlength="12" required></label></p>
+  <button type="submit">Create account</button>
+</form>
+<p><a href="/login">Sign in</a></p>
+</main>
+</body>
+</html>{{end}}

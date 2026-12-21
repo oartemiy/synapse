@@ -18,3 +18,11 @@ ORDER BY c.seq DESC LIMIT sqlc.arg(page_limit);
 SELECT sqlc.embed(c), u.username FROM comments c JOIN users u ON u.id=c.author_id
 WHERE c.project_id=$1 AND c.artifact_id=$2 AND c.seq <= sqlc.arg(upper_seq)
 ORDER BY c.seq DESC LIMIT sqlc.arg(page_limit);
+
+-- name: GetPageDiscussion :one
+SELECT pg.revision, p.owner_id, COALESCE(m.role, '')::text AS role
+FROM pages pg
+JOIN projects p ON p.id = pg.project_id
+LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = sqlc.arg(user_id)
+WHERE pg.project_id = sqlc.arg(project_id) AND pg.id = sqlc.arg(page_id)
+    AND (p.owner_id = sqlc.arg(user_id) OR m.user_id IS NOT NULL);

@@ -21,7 +21,7 @@ func (r *postgresRepository) SearchMaterials(ctx context.Context, projectID, use
 	pattern := "%" + escapeLike.Replace(query.Text) + "%"
 	remaining := query.Limit + 1
 	items := make([]projects.SearchItem, 0, remaining)
-	rel, err := r.readProjectSnapshot(ctx, projectID, "", userID, func(q *db.Queries) error {
+	rel, err := r.readProjectSnapshot(ctx, projectID, userID, func(q *db.Queries) error {
 		before := database.ParseID(query.BeforeID)
 		if query.BeforeKind != projects.SearchArtifact {
 			pages, err := q.SearchPages(ctx, db.SearchPagesParams{

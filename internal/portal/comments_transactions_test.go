@@ -2,32 +2,22 @@ package portal_test
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/oartemiy/synapse/internal/acl"
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/projects"
-	projectpostgres "github.com/oartemiy/synapse/internal/projects/postgres"
 )
 
 func TestCommentTransactions(t *testing.T) {
 	f := newArtifactFixture(t)
 	owner, _ := f.account(t, "notes_owner")
 	editor, _ := f.account(t, "notes_editor")
-	cfg := f.pool.Config()
-	name := "notes_" + cfg.ConnConfig.RuntimeParams["search_path"]
-	cfg.ConnConfig.RuntimeParams["application_name"] = name
-	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	waiter := f.withStore(projectpostgres.NewRepository(pool), f.local)
+	check := projectLockCheck(t, f.pool, f.repo, func(repo projects.Repository) *projects.Service {
+		return f.withStore(repo, f.local)
+	})
 
 	for _, test := range []struct {
 		action string
@@ -88,28 +78,7 @@ func TestCommentTransactions(t *testing.T) {
 				if saveFirst {
 					first, second, want = save, change, nil
 				}
-				held := heldProjectTransaction{Repository: f.repo, ready: make(chan error, 1), release: make(chan struct{})}
-				a, b := make(chan error, 1), make(chan error, 1)
-				go func() { a <- first(f.withStore(held, f.local)) }()
-				select {
-				case err := <-held.ready:
-					if err != nil {
-						t.Fatal(err)
-					}
-				case err := <-a:
-					t.Fatalf("lock not acquired: %v", err)
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
-				}
-				go func() { b <- second(waiter) }()
-				waitForProjectLock(ctx, t, f.pool, name, b)
-				close(held.release)
-				if err := <-a; err != nil {
-					t.Fatal(err)
-				}
-				if err := <-b; !errors.Is(err, want) {
-					t.Fatalf("second operation: %v, want %v", err, want)
-				}
+				check(t, ctx, first, second, want)
 				var count int
 				if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM comments WHERE project_id=$1", p.ID).Scan(&count); err != nil {
 					t.Fatal(err)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +24,6 @@ var (
 	ErrMoveConflict     = errors.New("artifact storage changed during the move")
 	ErrUploadConflict   = errors.New("idempotency key already used for a different upload")
 	ErrInvalidArtifact  = errors.New("invalid artifact request")
-	compactID           = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 // BlobStore stores immutable objects under application-generated keys.
@@ -93,19 +91,8 @@ type ArtifactList struct {
 	CanAttach  bool       `json:"-"`
 }
 
-func projectPageSize(limit string) (int32, error) {
-	if limit == "" {
-		return 50, nil
-	}
-	count, err := strconv.ParseInt(limit, 10, 32)
-	if err != nil || count < 1 || count > 100 {
-		return 0, ErrInvalidArtifact
-	}
-	return int32(count), nil
-}
-
 func pagination(limit, cursor string) (int32, Cursor, error) {
-	count, err := projectPageSize(limit)
+	count, err := artifactPageSize(limit)
 	if err != nil {
 		return 0, Cursor{}, err
 	}
@@ -136,12 +123,12 @@ func (s *Service) ListArtifacts(ctx context.Context, actor acl.Principal, projec
 	if err != nil {
 		return ArtifactList{}, err
 	}
-	if !acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.ReadArtifact) {
+	if !project.can(actor, acl.ReadArtifact) {
 		return ArtifactList{}, ErrNotFound
 	}
 	result := ArtifactList{
-		CanUpload: acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.UploadArtifact),
-		CanAttach: acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.AttachArtifact),
+		CanUpload: project.can(actor, acl.UploadArtifact),
+		CanAttach: project.can(actor, acl.AttachArtifact),
 	}
 	if len(rows) > int(count) {
 		last := rows[count-1].Cursor
@@ -166,11 +153,8 @@ func (s *Service) ListStorages(ctx context.Context, actor acl.Principal, project
 	if err != nil {
 		return nil, err
 	}
-	if !acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.ReadArtifact) {
-		return nil, ErrNotFound
-	}
-	if !acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.UploadArtifact) {
-		return nil, ErrForbidden
+	if err := project.require(actor, acl.ReadArtifact, acl.UploadArtifact); err != nil {
+		return nil, err
 	}
 	return items, nil
 }
@@ -208,7 +192,7 @@ func (s *Service) artifactAccess(ctx context.Context, actor acl.Principal, proje
 	if err != nil {
 		return ArtifactRelationship{}, acl.FileRights{}, err
 	}
-	rights := record.rights(actor)
+	rights := record.Rights(actor)
 	if !rights.Read {
 		return ArtifactRelationship{}, acl.FileRights{}, ErrNotFound
 	}

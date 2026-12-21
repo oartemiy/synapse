@@ -63,7 +63,7 @@ func presentActivity(projectID string, item *projects.ActivityItem) activityEntr
 	case item.ArtifactID != "":
 		obj.Type, obj.ID = "artifact", item.ArtifactID
 		if !item.Deleted {
-			path := "/projects/" + projectID + "/artifacts/" + item.ArtifactID + "/versions"
+			path := artifactPath(projectID, item.ArtifactID) + "/versions"
 			obj.Href = &path
 		}
 		if item.SubjectName != "" {
@@ -84,7 +84,7 @@ func (p *handler) activity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q["limit"]) > 1 || len(q["cursor"]) > 1 || (q.Has("limit") && q.Get("limit") == "") || (q.Has("cursor") && q.Get("cursor") == "") {
+	if err != nil || !validQueryValues(q, "limit", "cursor") {
 		projectError(w, projects.ErrInvalid)
 		return
 	}

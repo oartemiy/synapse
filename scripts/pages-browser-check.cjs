@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { attachStorage } = require('./browser-compose.cjs');
 const { randomBytes } = require('node:crypto');
 const { readFile } = require('node:fs/promises');
 const { chromium } = require('playwright');
@@ -38,19 +38,6 @@ async function savePage(page, title) {
   await page.getByRole('button', { name: 'Save page', exact: true }).click();
   await page.getByRole('heading', { name: title, exact: true }).waitFor();
   return page.url();
-}
-
-function attachStorage(projectID) {
-  const args = ['storage', 'attach', '--project', projectID, '--backend', 'local', '--class', 'hot', '--default'];
-  const binary = process.env.SYNAPSE_TEST_PORTAL_BINARY;
-  if (binary) {
-    execFileSync(binary, args, { stdio: 'inherit' });
-    return;
-  }
-  const composeProject = process.env.SYNAPSE_DEMO_COMPOSE_PROJECT;
-  execFileSync('docker', ['compose', '--env-file', process.env.SYNAPSE_DEMO_ENV_FILE || 'deployments/.env',
-    '-f', 'deployments/compose.yaml', ...(composeProject ? ['-p', composeProject] : []),
-    'exec', '-T', 'portal', 'synapse', ...args], { stdio: 'inherit' });
 }
 
 async function run() {
@@ -106,7 +93,7 @@ async function run() {
     assert.equal(await text.inputValue(), markdown);
     await savePage(owner, 'Методика');
 
-    attachStorage(projectID);
+    attachStorage(projectID, 'local', true);
     await owner.goto(project + '/artifacts');
     await owner.getByLabel('File (up to 100 MiB)', { exact: true }).setInputFiles({
       name: filename, mimeType: 'text/csv', buffer: fileBytes,

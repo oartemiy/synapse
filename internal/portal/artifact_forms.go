@@ -63,7 +63,7 @@ func (p *handler) artifactsPage(w http.ResponseWriter, r *http.Request) {
 			artifactError(w, r, err)
 			return
 		}
-		view.Upload.CSRF, view.Upload.UploadKey = p.browser(w, r), newUploadKey()
+		view.Upload.CSRF, view.Upload.UploadKey = p.browser(w, r), newRequestKey()
 	}
 	for i := range list.Items {
 		item := &list.Items[i]

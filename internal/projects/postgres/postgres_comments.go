@@ -42,7 +42,7 @@ func discussionAccess(ctx context.Context, q *db.Queries, actor acl.Principal, t
 		return projects.Discussion{}, projects.ErrNotFound
 	}
 	if t.PageID != "" {
-		row, err := q.GetPageRelationship(ctx, db.GetPageRelationshipParams{ProjectID: project, PageID: database.ParseID(t.PageID), UserID: database.ParseID(actor.ID)})
+		row, err := q.GetPageDiscussion(ctx, db.GetPageDiscussionParams{ProjectID: project, PageID: database.ParseID(t.PageID), UserID: database.ParseID(actor.ID)})
 		if err != nil {
 			return projects.Discussion{}, lookupError(err)
 		}
@@ -50,16 +50,17 @@ func discussionAccess(ctx context.Context, q *db.Queries, actor acl.Principal, t
 		if !acl.CanAccessProject(actor, owner, role, acl.ReadPage) {
 			return projects.Discussion{}, projects.ErrNotFound
 		}
-		return projects.Discussion{Revision: row.Page.Revision, CanComment: acl.CanAccessProject(actor, owner, role, acl.CommentMaterial)}, nil
+		return projects.Discussion{Revision: row.Revision, CanComment: acl.CanAccessProject(actor, owner, role, acl.CommentMaterial)}, nil
 	}
 	file, err := getArtifactRelationship(ctx, q, project, t.ArtifactID, "", actor.ID)
 	if err != nil {
 		return projects.Discussion{}, err
 	}
-	if !acl.ArtifactRights(actor, file.OwnerID, file.Role, file.Rule).Read {
+	rights := file.Rights(actor)
+	if !rights.Read {
 		return projects.Discussion{}, projects.ErrNotFound
 	}
-	return projects.Discussion{VersionNumber: file.VersionNumber, CanComment: acl.CanAccessProject(actor, file.OwnerID, file.Role, acl.CommentMaterial)}, nil
+	return projects.Discussion{VersionNumber: file.VersionNumber, CanComment: rights.Comment}, nil
 }
 
 func (r *postgresRepository) ReadDiscussion(ctx context.Context, actor acl.Principal, t projects.CommentTarget, w projects.CommentWindow) (projects.Discussion, error) {

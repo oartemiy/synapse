@@ -9,7 +9,7 @@
 | Проектирование и инструкция | SYNAPSE_FT07_DESIGN.md, README.md, docs/ft07-checks.md |
 | БД | internal/database/migrations/00005_project_search.sql, internal/database/query/search.sql, internal/database/sqlc/search.sql.go |
 | Прикладной сервис и адаптер | internal/projects/search.go, internal/projects/repository.go, internal/projects/postgres/postgres_search.go |
-| REST и веб | internal/portal/routes.go, internal/portal/search.go, internal/portal/pages.html |
+| REST и веб | internal/portal/routes.go, internal/portal/search.go, internal/portal/templates/search.html |
 | Проверки | internal/database/user_identity_test.go, internal/portal/account_migration_test.go, internal/portal/search_test.go, scripts/search-browser-check.cjs, scripts/search-plan.sh |
 
 Существующие локальные изменения ФТ-06 сохранены. Для ФТ-07 не нужны изменения в OIDC, MCP, хранилищах или Compose.

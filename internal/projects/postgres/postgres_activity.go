@@ -30,7 +30,7 @@ func (tx *projectTransaction) AppendEvent(ctx context.Context, e projects.Event)
 func (r *postgresRepository) ListProjectEvents(ctx context.Context, projectID, userID, cursor string, limit int32) (projects.ProjectRelationship, []projects.ActivityItem, error) {
 	var items []projects.ActivityItem
 	project := database.ParseID(projectID)
-	rel, err := r.readProjectSnapshot(ctx, projectID, "", userID, func(q *db.Queries) error {
+	rel, err := r.readProjectSnapshot(ctx, projectID, userID, func(q *db.Queries) error {
 		upper := int64(math.MaxInt64)
 		if cursor != "" {
 			// The anchor is only a position. It may have become invisible since the previous request.

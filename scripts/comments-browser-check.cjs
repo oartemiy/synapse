@@ -1,5 +1,6 @@
 // Use an isolated Compose project. This test restarts its database and portal.
 const assert = require('node:assert/strict');
+const { queryDatabase, restartDatabase } = require('./browser-compose.cjs');
 const { run } = require('./artifacts-browser-check.cjs');
 
 const pageText = 'Repeat three times <script>throw 1</script>';
@@ -49,7 +50,7 @@ async function beforePublication({ editor, owner, detail, directURL, api, csrf }
 }
 
 async function check({ viewer, owner, editor, anonymous, outsider, api, directURL, detail, published,
-  csrf, backend, compose, loginViewer }) {
+  csrf, backend, loginViewer }) {
   const file = directURL.replace(/\/download$/, '');
   const comments = file + '/comments';
   const viewerID = (await (await viewer.request.get(new URL('/api/me', api).href)).json()).id;
@@ -76,15 +77,12 @@ async function check({ viewer, owner, editor, anonymous, outsider, api, directUR
   assert.ok(!(await viewer.content()).includes('данные.csv'));
   await rule('view');
   assert.equal((await viewer.request.get(cursor)).status(), 200);
-  const digest = () => compose(['exec', '-T', 'db', 'psql', '-U', 'synapse', '-d', 'synapse', '-Atc',
-    'SELECT md5(jsonb_agg(c ORDER BY seq)::text) FROM comments c'], 'pipe').toString().trim();
+  const digest = () => queryDatabase(
+    'SELECT md5(jsonb_agg(c ORDER BY seq)::text) FROM comments c');
   const keys = async () => (await viewer.request.get(new URL('/keys', api).href)).json();
   const before = digest();
   const jwks = await keys();
-  compose(['stop', 'portal']);
-  compose(['restart', 'db']);
-  compose(['up', '-d', '--no-build', '--wait', 'db']);
-  compose(['up', '-d', '--no-build', '--wait', 'portal']);
+  restartDatabase();
   assert.equal(digest(), before);
   assert.deepEqual(await keys(), jwks);
   await viewer.context().clearCookies();

@@ -22,10 +22,8 @@ func commentWindow(r *http.Request, html bool) (projects.CommentWindow, error) {
 	if html {
 		before, at = "comment_before", "comment_at"
 	}
-	for _, name := range []string{before, at} {
-		if q.Has(name) && (len(q[name]) != 1 || q.Get(name) == "") {
-			return projects.CommentWindow{}, projects.ErrInvalid
-		}
+	if !validQueryValues(q, before, at) {
+		return projects.CommentWindow{}, projects.ErrInvalid
 	}
 	w := projects.CommentWindow{Before: q.Get(before), At: q.Get(at), Limit: 20}
 	if !html && q.Has("limit") {

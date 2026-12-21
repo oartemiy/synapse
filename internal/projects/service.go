@@ -23,6 +23,21 @@ type Project struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+func (r ProjectRelationship) can(actor acl.Principal, action acl.ProjectAction) bool {
+	return acl.CanAccessProject(actor, r.OwnerID, r.Role, action)
+}
+
+// Hide inaccessible resources and distinguish read-only access from absence.
+func (r ProjectRelationship) require(actor acl.Principal, read, action acl.ProjectAction) error {
+	if !r.can(actor, read) {
+		return ErrNotFound
+	}
+	if !r.can(actor, action) {
+		return ErrForbidden
+	}
+	return nil
+}
+
 type Service struct {
 	repository Repository
 	storage    map[string]BlobStore
@@ -54,7 +69,7 @@ func (s *Service) List(ctx context.Context, actor acl.Principal) ([]Project, err
 	}
 	visible := make([]Project, 0, len(rows))
 	for _, row := range rows {
-		if acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.ReadProject) {
+		if row.can(actor, acl.ReadProject) {
 			visible = append(visible, row.Project)
 		}
 	}
@@ -69,7 +84,7 @@ func (s *Service) Get(ctx context.Context, actor acl.Principal, id string) (Proj
 	if err != nil {
 		return Project{}, err
 	}
-	if !acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.ReadProject) {
+	if !row.can(actor, acl.ReadProject) {
 		return Project{}, ErrNotFound
 	}
 	return row.Project, nil

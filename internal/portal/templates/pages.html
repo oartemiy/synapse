@@ -1,0 +1,78 @@
+{{define "projectPage"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.ProjectID}}">Back to project</a></p>
+<h1>{{.Title}}</h1>
+{{if .CanEdit}}<p><a href="{{pagePath .ProjectID .ID}}/edit">Edit page</a></p>{{end}}
+<div class="page-content">{{.RenderedContent}}</div>
+<section aria-labelledby="attachments-heading">
+<h2 id="attachments-heading">Attachments</h2>
+{{template "artifactList" .Attachments}}
+{{if .Next}}<p><a href="{{.Next}}">More attachments</a></p>{{end}}
+{{if .Choices}}
+<form method="post" action="{{pagePath .ProjectID .ID}}/attachments">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label for="project-artifact">Project artifact</label>
+  <select id="project-artifact" name="artifact_id" required>
+    {{range .Choices}}<option value="{{.ID}}">{{.Label}} ({{.SizeBytes}} bytes)</option>{{end}}
+  </select>
+  <button type="submit">Attach file</button>
+</form>
+{{if .NextChoices}}<p><a href="{{.NextChoices}}">More files to attach</a></p>{{end}}
+{{end}}
+</section>
+{{template "discussion" .Comments}}
+</main>
+</body>
+</html>{{end}}
+
+{{define "projectPageForm"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{if .PageID}}Edit page{{else}}Create page{{end}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.ProjectID}}">Back to project</a></p>
+<h1>{{if .PageID}}Edit page{{else}}Create page{{end}}</h1>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+{{if .Current}}
+<p role="alert">Someone saved a newer revision. Your changes have not been saved.</p>
+<section>
+<h2>Current revision</h2>
+<h3>{{.Current.Title}}</h3>
+<pre>
+{{.Current.Content}}</pre>
+<p><a href="{{pagePath .ProjectID .PageID}}/edit" target="_blank" rel="noopener">Open the current edit form</a></p>
+</section>
+<section>
+<h2>Your unsaved draft</h2>
+<p><label for="draft-title">Title</label> <input id="draft-title" value="{{.Draft.Title}}" readonly></p>
+<p><label for="draft-content">Text</label> <textarea id="draft-content" rows="16" cols="72" readonly>
+{{.Draft.Content}}</textarea></p>
+</section>
+{{else}}
+<form method="post" action="{{if .PageID}}{{pagePath .ProjectID .PageID}}/edit{{else}}/projects/{{.ProjectID}}/pages{{end}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if .PageID}}<input type="hidden" name="revision" value="{{.Revision}}">{{end}}
+  <p><label for="page-title">Title</label> <input id="page-title" name="title" value="{{.Draft.Title}}" required></p>
+  <p id="markdown-help">Use Markdown. To link to an external resource, enter <code>[label](https://example.org/resource)</code>.</p>
+  <p><label for="page-content">Text</label> <textarea id="page-content" name="content" rows="16" cols="72" aria-describedby="markdown-help">
+{{.Draft.Content}}</textarea></p>
+  {{if .LinkPages}}
+  <p id="page-link-picker" hidden>
+    <label for="page-link-target">Project page</label>
+    <select id="page-link-target">
+      <option value="">Choose a page</option>
+      {{range .LinkPages}}<option value="{{pagePath $.ProjectID .ID}}">{{.Title}}</option>{{end}}
+    </select>
+    <button id="page-link-insert" type="button" disabled>Insert link</button>
+  </p>
+  <script src="/assets/page-links.js" defer></script>
+  {{end}}
+  <button type="submit">Save page</button>
+</form>
+{{end}}
+</main>
+</body>
+</html>{{end}}

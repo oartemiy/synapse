@@ -28,7 +28,7 @@ func MemberFileAccess(role ProjectRole, rule FileAccess) FileAccess {
 }
 
 type FileRights struct {
-	Read, Edit, Manage, ChooseStorage, Move, Attach bool
+	Read, Comment, Edit, Manage, ChooseStorage, Move, Attach bool
 }
 
 // A member with an individual edit grant can upload to the default storage.
@@ -50,6 +50,7 @@ func ArtifactRights(actor Principal, ownerID string, role ProjectRole, rule File
 	}
 	return FileRights{
 		Read: true, Edit: access == Edit, Manage: owner,
+		Comment:       CanAccessProject(actor, ownerID, role, CommentMaterial),
 		ChooseStorage: access == Edit && CanAccessProject(actor, ownerID, role, UploadArtifact),
 		Move:          access == Edit && CanAccessProject(actor, ownerID, role, MoveArtifact),
 		Attach:        CanAccessProject(actor, ownerID, role, AttachArtifact),

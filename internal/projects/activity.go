@@ -49,7 +49,7 @@ type Activity struct {
 }
 
 func (s *Service) ListActivity(ctx context.Context, actor acl.Principal, projectID, limit, cursor string) (Activity, error) {
-	count, err := projectPageSize(limit)
+	count, err := pageSize(limit, 50, 100)
 	if err != nil || (cursor != "" && !compactID.MatchString(cursor)) {
 		return Activity{}, ErrInvalid
 	}
@@ -57,7 +57,7 @@ func (s *Service) ListActivity(ctx context.Context, actor acl.Principal, project
 	if err != nil {
 		return Activity{}, err
 	}
-	if !acl.CanAccessProject(actor, rel.OwnerID, rel.Role, acl.ReadProject) {
+	if !rel.can(actor, acl.ReadProject) {
 		return Activity{}, ErrNotFound
 	}
 	for i := range items {

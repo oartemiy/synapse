@@ -64,6 +64,34 @@ func (q *Queries) GetCommentPosition(ctx context.Context, arg GetCommentPosition
 	return seq, err
 }
 
+const getPageDiscussion = `-- name: GetPageDiscussion :one
+SELECT pg.revision, p.owner_id, COALESCE(m.role, '')::text AS role
+FROM pages pg
+JOIN projects p ON p.id = pg.project_id
+LEFT JOIN project_memberships m ON m.project_id = p.id AND m.user_id = $1
+WHERE pg.project_id = $2 AND pg.id = $3
+    AND (p.owner_id = $1 OR m.user_id IS NOT NULL)
+`
+
+type GetPageDiscussionParams struct {
+	UserID    pgtype.UUID
+	ProjectID pgtype.UUID
+	PageID    pgtype.UUID
+}
+
+type GetPageDiscussionRow struct {
+	Revision int64
+	OwnerID  pgtype.UUID
+	Role     string
+}
+
+func (q *Queries) GetPageDiscussion(ctx context.Context, arg GetPageDiscussionParams) (GetPageDiscussionRow, error) {
+	row := q.db.QueryRow(ctx, getPageDiscussion, arg.UserID, arg.ProjectID, arg.PageID)
+	var i GetPageDiscussionRow
+	err := row.Scan(&i.Revision, &i.OwnerID, &i.Role)
+	return i, err
+}
+
 const insertComment = `-- name: InsertComment :one
 INSERT INTO comments (project_id, page_id, artifact_id, revision, version_number, author_id, body, request_id)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, seq, project_id, page_id, artifact_id, revision, version_number, author_id, body, created_at, request_id

@@ -35,39 +35,9 @@ func fromArtifactVersion(row *db.ArtifactVersion, a db.Artifact) projects.Artifa
 	}
 }
 
-func (r *postgresRepository) readSnapshot(ctx context.Context, read func(*db.Queries) error) error {
-	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		return read(r.queries.WithTx(tx))
-	})
-}
-
-func (r *postgresRepository) readProjectSnapshot(
-	ctx context.Context, projectID, pageID, userID string,
-	read func(*db.Queries) error,
-) (projects.ProjectRelationship, error) {
-	var relationship projects.ProjectRelationship
-	err := r.readSnapshot(ctx, func(queries *db.Queries) error {
-		project, err := getProjectRelationship(ctx, queries, projectID, userID)
-		if err != nil {
-			return err
-		}
-		relationship = project
-		if pageID != "" {
-			_, err := queries.GetPageRevision(ctx, db.GetPageRevisionParams{
-				PageID: database.ParseID(pageID), ProjectID: database.ParseID(projectID),
-			})
-			if err != nil {
-				return lookupError(err)
-			}
-		}
-		return read(queries)
-	})
-	return relationship, err
-}
-
 func (r *postgresRepository) StorageConnections(ctx context.Context, projectID, userID string) (projects.ProjectRelationship, []projects.StorageConnection, error) {
 	var items []projects.StorageConnection
-	rel, err := r.readProjectSnapshot(ctx, projectID, "", userID, func(q *db.Queries) error {
+	rel, err := r.readProjectSnapshot(ctx, projectID, userID, func(q *db.Queries) error {
 		rows, err := q.ListStorageConnections(ctx, database.ParseID(projectID))
 		if err != nil {
 			return err
@@ -88,8 +58,14 @@ func (r *postgresRepository) ListArtifactRecords(
 	project := database.ParseID(projectID)
 	beforeID := database.ParseID(before.ID)
 	beforeTime := pgtype.Timestamptz{Time: before.Time, Valid: beforeID.Valid}
-	rel, err := r.readProjectSnapshot(ctx, projectID, pageID, userID, func(q *db.Queries) error {
+	rel, err := r.readProjectSnapshot(ctx, projectID, userID, func(q *db.Queries) error {
 		if pageID != "" {
+			_, err := q.GetPageRevision(ctx, db.GetPageRevisionParams{
+				PageID: database.ParseID(pageID), ProjectID: project,
+			})
+			if err != nil {
+				return lookupError(err)
+			}
 			rows, err := q.ListPageArtifacts(ctx, db.ListPageArtifactsParams{
 				ProjectID: project, PageID: database.ParseID(pageID), UserID: database.ParseID(userID), BeforeID: beforeID, BeforeTime: beforeTime, PageLimit: limit,
 			})

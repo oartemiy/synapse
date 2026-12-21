@@ -3,7 +3,7 @@ package acl
 import "testing"
 
 func TestFileRights(t *testing.T) {
-	all := FileRights{Read: true, Edit: true, Manage: true, ChooseStorage: true, Move: true, Attach: true}
+	all := FileRights{Read: true, Edit: true, Manage: true, ChooseStorage: true, Move: true, Attach: true, Comment: true}
 	if got := ArtifactRights(Principal{ID: "owner"}, "owner", "", Deny); got != all {
 		t.Fatalf("owner: %+v", got)
 	}
@@ -17,7 +17,7 @@ func TestFileRights(t *testing.T) {
 		want FileRights
 	}{
 		{Viewer, Inherit, read}, {Viewer, View, read}, {Viewer, Edit, edit}, {Viewer, Deny, FileRights{}},
-		{Editor, Inherit, full}, {Editor, View, FileRights{Read: true, Attach: true}}, {Editor, Edit, full}, {Editor, Deny, FileRights{}},
+		{Editor, Inherit, full}, {Editor, View, FileRights{Read: true, Attach: true, Comment: true}}, {Editor, Edit, full}, {Editor, Deny, FileRights{}},
 		{"", Edit, FileRights{}}, {Editor, "invalid", FileRights{}},
 	} {
 		if got := ArtifactRights(Principal{ID: "member"}, "owner", tc.role, tc.rule); got != tc.want {

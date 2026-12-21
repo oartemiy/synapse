@@ -80,11 +80,8 @@ func (s *Service) projectForPublicationAction(ctx context.Context, actor acl.Pri
 	if err != nil {
 		return Project{}, err
 	}
-	if !acl.CanAccessProject(actor, row.OwnerID, row.Role, acl.ReadProject) {
-		return Project{}, ErrNotFound
-	}
-	if !acl.CanAccessProject(actor, row.OwnerID, row.Role, action) {
-		return Project{}, ErrForbidden
+	if err := row.require(actor, acl.ReadProject, action); err != nil {
+		return Project{}, err
 	}
 	return row.Project, nil
 }

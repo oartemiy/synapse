@@ -1,0 +1,123 @@
+{{define "artifactList"}}
+{{if .}}<ul>
+{{range .}}<li><span><a href="{{.DownloadURL}}">{{.Label}}</a> ({{.SizeBytes}} bytes)</span>
+  <a href="{{.HistoryURL}}" aria-label="Versions for {{.Label}}">Versions</a>
+</li>{{end}}
+</ul>{{else}}<p>No files yet.</p>{{end}}
+{{end}}
+
+{{define "artifactUploadFields"}}
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="upload_key" value="{{.UploadKey}}">
+  {{if .Storages}}<label for="artifact-storage">Storage</label>
+  <select id="artifact-storage" name="storage_id" required>
+    {{range .Storages}}
+    <option value="{{.ID}}"{{if or (eq .ID $.SelectedStorageID) (and (not $.SelectedStorageID) .IsDefault)}} selected{{end}}>{{.Label}} ({{.Class}})</option>
+    {{end}}
+  </select>{{else}}<p>New versions use the default project storage.</p>{{end}}
+  <label>File (up to 100 MiB) <input type="file" name="file" required></label>
+{{end}}
+
+{{define "projectArtifacts"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Artifacts · {{.Project.Name}} · Synapse</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Project.ID}}">Back to project</a></p>
+<h1>Artifacts</h1>
+{{if .Files}}
+<ul>
+{{range .Files}}
+  <li>
+    <a href="{{.DownloadURL}}">{{.Label}}</a> ({{.SizeBytes}} bytes){{if .StorageLabel}} · {{.StorageLabel}}{{end}}
+    <a href="{{.HistoryURL}}" aria-label="Versions for {{.Label}}">Versions</a>
+    {{if .MoveTargets}}
+    <form method="post" action="/projects/{{.ProjectID}}/artifacts/{{.ID}}/storage">
+      <input type="hidden" name="csrf" value="{{$.Upload.CSRF}}">
+      <label for="destination-{{.ID}}">Destination for {{.Label}}</label>
+      <select id="destination-{{.ID}}" name="storage_id" required>
+        {{range .MoveTargets}}<option value="{{.ID}}">{{.Label}} ({{.Class}})</option>{{end}}
+      </select>
+      <button type="submit">Move file</button>
+    </form>
+    {{end}}
+  </li>
+{{end}}
+</ul>
+{{else}}<p>No files yet.</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">More artifacts</a></p>{{end}}
+{{if .CanUpload}}
+{{if .Upload.Storages}}
+<form method="post" enctype="multipart/form-data" action="/projects/{{.Project.ID}}/artifacts">
+  {{template "artifactUploadFields" .Upload}}
+  <button type="submit">Upload file</button>
+</form>
+{{else}}<p>No storage is configured for this project.</p>{{end}}
+{{end}}
+</main>
+</body>
+</html>{{end}}
+
+
+{{define "artifactVersions"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Current.Label}} · Versions</title></head>
+<body>
+<main>
+<p><a href="/projects/{{.Current.ProjectID}}/artifacts">Back to artifacts</a></p>
+<h1>Versions of {{.Current.Label}}</h1>
+{{if .CanEdit}}
+<form method="post" action="/projects/{{.Current.ProjectID}}/artifacts/{{.Current.ID}}/details">
+  <input type="hidden" name="csrf" value="{{.Upload.CSRF}}">
+  <p><label>Display name <input name="display_name" maxlength="255" value="{{.Current.DisplayName}}" placeholder="{{.Current.Filename}}"></label></p>
+  <p><label>Description <textarea name="description" maxlength="4000">{{.Current.Description}}</textarea></label></p>
+  <button type="submit">Save details</button>
+</form>
+{{else if .Current.Description}}<p>{{.Current.Description}}</p>{{end}}
+<h2>Version history</h2>
+{{if .Items}}
+<ul>
+  {{range .Items}}<li>
+    <a href="{{.VersionDownloadURL}}">Download v{{.VersionNumber}}</a>
+    · {{.Filename}} ({{.SizeBytes}} bytes){{if eq .VersionID $.Current.VersionID}} · Latest{{end}}
+  </li>{{end}}
+</ul>
+{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Older versions</a></p>{{end}}
+{{if .CanEdit}}
+<form method="post" enctype="multipart/form-data" action="{{.Current.HistoryURL}}">
+  {{template "artifactUploadFields" .Upload}}
+  <button type="submit">Upload new version</button>
+</form>
+{{end}}
+{{if .CanManage}}
+<h2>File access</h2>
+<p>Rules apply to all versions. Published copies remain public until their snapshots are revoked.</p>
+{{range .Permissions}}
+<form method="post" action="/projects/{{$.Current.ProjectID}}/artifacts/{{$.Current.ID}}/permissions/{{.UserID}}">
+  <input type="hidden" name="csrf" value="{{$.Upload.CSRF}}">
+  <p><label>Access for {{.Username}}
+    <select name="access">
+      <option value="inherit"{{if eq .Access "inherit"}} selected{{end}}>Inherit from project</option>
+      <option value="view"{{if eq .Access "view"}} selected{{end}}>View only</option>
+      <option value="edit"{{if eq .Access "edit"}} selected{{end}}>Edit</option>
+      <option value="deny"{{if eq .Access "deny"}} selected{{end}}>Deny</option>
+    </select>
+  </label>
+  <button type="submit">Save access</button>
+  Project role: {{.Role}} · Effective access: {{.Effective}}</p>
+</form>
+{{else}}<p>No active project members.</p>{{end}}
+<h2>Delete file</h2>
+<p>All versions will disappear from this project. Published copies remain public until you
+<a href="/projects/{{.Current.ProjectID}}/publications">revoke their snapshots</a>.</p>
+<form method="post" action="/projects/{{.Current.ProjectID}}/artifacts/{{.Current.ID}}/delete">
+  <input type="hidden" name="csrf" value="{{.Upload.CSRF}}">
+  <label><input type="checkbox" name="confirm_delete" value="yes" required> Delete all versions of {{.Current.Label}} from this project</label>
+  <button type="submit">Delete file</button>
+</form>
+{{end}}
+{{template "discussion" .Comments}}
+</main>
+</body>
+</html>{{end}}

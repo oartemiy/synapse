@@ -68,7 +68,7 @@ func (p *handler) artifactVersionsPage(w http.ResponseWriter, r *http.Request) {
 		view.Upload.SelectedStorageID = result.Current.StorageID
 	}
 	if view.CanEdit {
-		view.Upload.CSRF, view.Upload.UploadKey = p.browser(w, r), newUploadKey()
+		view.Upload.CSRF, view.Upload.UploadKey = p.browser(w, r), newRequestKey()
 	}
 	view.Comments, ok = p.discussion(w, r, actor, 0, result.Current.VersionNumber)
 	if !ok {

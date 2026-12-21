@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { attachStorage, compose } = require('./browser-compose.cjs');
 const { execFileSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { readFile } = require('node:fs/promises');
@@ -17,26 +18,6 @@ const filename = 'данные.csv';
 const data = Buffer.from('x,y\n1,2\n');
 const newerData = Buffer.from('x,y\n3,4\n5,6\n');
 const newestData = Buffer.from('x,y\n7,8\n');
-
-function compose(args, stdio = 'inherit') {
-  return execFileSync('docker', [
-    'compose', '--env-file', process.env.SYNAPSE_DEMO_ENV_FILE || 'deployments/.env',
-    '-f', 'deployments/compose.yaml',
-    ...(process.env.SYNAPSE_DEMO_COMPOSE_PROJECT ? ['-p', process.env.SYNAPSE_DEMO_COMPOSE_PROJECT] : []),
-    ...args,
-  ], { stdio });
-}
-
-function attachStorage(projectID, storage, isDefault = false) {
-  const args = ['storage', 'attach', '--project', projectID, '--backend', storage, '--class', 'hot'];
-  if (isDefault) args.push('--default');
-  const binary = process.env.SYNAPSE_TEST_PORTAL_BINARY;
-  if (binary) {
-    execFileSync(binary, args, { stdio: 'inherit' });
-  } else {
-    compose(['exec', '-T', 'portal', 'synapse', ...args]);
-  }
-}
 
 function verifyMinIO(downloadURL, expected = data) {
   const artifactID = new URL(downloadURL).pathname.split('/').at(-2);
@@ -361,7 +342,7 @@ async function run(checkMaterial, beforePublication) {
       const projectURL = portal + '/projects/' + projectID;
       if (beforePublication) await beforePublication({ editor, owner, detail, directURL, api, csrf });
       const published = await checkPublication(owner, editor, anonymous, projectURL, detail, name, directURL);
-      await checkMaterial({ owner, viewer, editor, anonymous, outsider, viewerName, api, projectURL, detail, compose,
+      await checkMaterial({ owner, viewer, editor, anonymous, outsider, viewerName, api, projectURL, detail,
         loginViewer: () => login(viewer, portal, viewerName, password),
         directURL, oldVersionURL, published, newerData, restartPortal, csrf, backend });
       return;

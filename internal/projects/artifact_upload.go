@@ -24,13 +24,7 @@ func (s *Service) canUploadArtifact(ctx context.Context, actor acl.Principal, pr
 	if err != nil {
 		return err
 	}
-	if !acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.ReadArtifact) {
-		return ErrNotFound
-	}
-	if !acl.CanAccessProject(actor, project.OwnerID, project.Role, acl.UploadArtifact) {
-		return ErrForbidden
-	}
-	return nil
+	return project.require(actor, acl.ReadArtifact, acl.UploadArtifact)
 }
 
 func (s *Service) UploadArtifact(ctx context.Context, actor acl.Principal, projectID string, upload ArtifactUpload) (Artifact, bool, error) {
@@ -186,7 +180,7 @@ func checkVersionWrite(ctx context.Context, tx ProjectTransaction, actor acl.Pri
 	if err != nil {
 		return err
 	}
-	rights := file.rights(actor)
+	rights := file.Rights(actor)
 	if !rights.Read {
 		return ErrNotFound
 	}

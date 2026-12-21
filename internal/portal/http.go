@@ -2,13 +2,32 @@ package portal
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"unicode/utf8"
 )
+
+func newRequestKey() string {
+	var token [16]byte
+	rand.Read(token[:])
+	return hex.EncodeToString(token[:])
+}
+
+// Named query parameters are optional, but must have a single nonempty value when present.
+func validQueryValues(q url.Values, names ...string) bool {
+	for _, name := range names {
+		if values, ok := q[name]; ok && (len(values) != 1 || values[0] == "") {
+			return false
+		}
+	}
+	return true
+}
 
 func parseForm(w http.ResponseWriter, r *http.Request) bool {
 	if err := r.ParseForm(); err != nil {

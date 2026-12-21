@@ -88,8 +88,7 @@ type Repository interface {
 
 // ProjectTransaction operates on the project locked by WithLockedProject.
 type ProjectTransaction interface {
-	FindCommentRequest(ctx context.Context, userID, key string) (CommentTarget, Comment, error)
-	InsertComment(ctx context.Context, target CommentTarget, userID, key string, draft CommentDraft) (Comment, error)
+	CommentWriter
 	AppendEvent(ctx context.Context, event Event) error
 	MemberFileRule(ctx context.Context, artifactID, userID string) (acl.ProjectRole, acl.FileAccess, error)
 	MarkArtifactDeleted(ctx context.Context, artifactID string) error

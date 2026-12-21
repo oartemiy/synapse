@@ -24,7 +24,7 @@ func discussionPaths(t projects.CommentTarget) (path, action string) {
 		path = projectPagePath(t.ProjectID, t.PageID)
 		return path, path + "/comments"
 	}
-	base := "/projects/" + t.ProjectID + "/artifacts/" + t.ArtifactID
+	base := artifactPath(t.ProjectID, t.ArtifactID)
 	return base + "/versions", base + "/comments"
 }
 
@@ -76,7 +76,7 @@ func (p *handler) discussion(w http.ResponseWriter, r *http.Request, actor acl.P
 	view := discussionView{Discussion: result}
 	view.Path, view.Action = discussionPaths(target)
 	if view.CanComment {
-		view.CSRF, view.Key = p.browser(w, r), newUploadKey()
+		view.CSRF, view.Key = p.browser(w, r), newRequestKey()
 	}
 	if view.NextBefore != "" {
 		view.Next = materialURL(r, view.Path, "comment_before", view.NextBefore) + "#discussion"
@@ -136,7 +136,7 @@ func (p *handler) commentForm(w http.ResponseWriter, r *http.Request) {
 		projectError(w, projects.ErrForbidden)
 		return
 	}
-	page(w, code, "commentRetry", discussionView{Discussion: current, Path: path, Action: action, CSRF: p.browser(w, r), Key: newUploadKey(), Previous: draft, Message: message})
+	page(w, code, "commentRetry", discussionView{Discussion: current, Path: path, Action: action, CSRF: p.browser(w, r), Key: newRequestKey(), Previous: draft, Message: message})
 }
 
 func commentLines(s string) []string { return strings.Split(s, "\n") }
