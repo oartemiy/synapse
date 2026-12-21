@@ -13,6 +13,7 @@ import (
 )
 
 type pageDetail struct {
+	Comments discussionView
 	projects.PageAccess
 	pageAttachments
 	RenderedContent template.HTML
@@ -49,7 +50,11 @@ func (p *handler) readPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not render page", http.StatusInternalServerError)
 		return
 	}
-	page(w, http.StatusOK, "projectPage", pageDetail{PageAccess: result, pageAttachments: attachments, RenderedContent: rendered})
+	comments, ok := p.discussion(w, r, session.Principal(), result.Revision, 0)
+	if !ok {
+		return
+	}
+	page(w, http.StatusOK, "projectPage", pageDetail{Comments: comments, PageAccess: result, pageAttachments: attachments, RenderedContent: rendered})
 }
 
 func (p *handler) newPage(w http.ResponseWriter, r *http.Request) {

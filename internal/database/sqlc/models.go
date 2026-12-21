@@ -47,6 +47,20 @@ type ArtifactVersion struct {
 	RequestFingerprint []byte
 }
 
+type Comment struct {
+	ID            pgtype.UUID
+	Seq           int64
+	ProjectID     pgtype.UUID
+	PageID        pgtype.UUID
+	ArtifactID    pgtype.UUID
+	Revision      pgtype.Int8
+	VersionNumber pgtype.Int8
+	AuthorID      pgtype.UUID
+	Body          string
+	CreatedAt     pgtype.Timestamptz
+	RequestID     pgtype.UUID
+}
+
 type OidcAccessToken struct {
 	ID        string
 	SessionID string

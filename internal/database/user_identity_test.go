@@ -65,8 +65,8 @@ func TestSchemaMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 3 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 || applied[2].Source.Version != 3 {
-		t.Fatalf("expected baseline, permissions and activity migrations, applied %v", applied)
+	if len(applied) != 5 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 || applied[2].Source.Version != 3 || applied[3].Source.Version != 4 || applied[4].Source.Version != 5 {
+		t.Fatalf("expected baseline, permissions, activity, comments and search migrations, applied %v", applied)
 	}
 	assertGeneratedIdentity()
 
@@ -116,10 +116,10 @@ func TestSchemaMigrations(t *testing.T) {
     `); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 3 {
+	if applied, err := provider.UpTo(ctx, 3); err != nil || len(applied) != 1 || applied[0].Source.Version != 3 {
 		t.Fatalf("upgrade from 2: %v, %v", applied, err)
 	}
-	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
+	if applied, err := provider.UpTo(ctx, 3); err != nil || len(applied) != 0 {
 		t.Fatalf("repeated migration: %v, %v", applied, err)
 	}
 	var intact bool
@@ -129,7 +129,40 @@ func TestSchemaMigrations(t *testing.T) {
 		t.Fatalf("version 2 data changed: %v", err)
 	}
 	if _, err := conn.ExecContext(ctx, `INSERT INTO project_events(project_id,actor_id,kind,artifact_id)
-        SELECT a.project_id,p.owner_id,'artifact.details_updated',a.id FROM artifacts a JOIN projects p ON a.project_id=p.id`); err != nil {
+        SELECT a.project_id,p.owner_id,'artifact.details_updated',a.id FROM artifacts a JOIN projects p ON a.project_id=p.id; UPDATE artifacts SET deleted_at=now()`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := provider.UpTo(ctx, 4); err != nil || len(applied) != 1 || applied[0].Source.Version != 4 {
+		t.Fatalf("upgrade from 3: %v %v", applied, err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO comments (project_id,page_id,revision,author_id,body,request_id)
+        SELECT p.id,pg.id,pg.revision,p.owner_id,'note',gen_random_uuid() FROM projects p JOIN pages pg ON pg.project_id=p.id`); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 5 {
+		t.Fatalf("upgrade from 4: %v %v", applied, err)
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('pages_title_search_idx') IS NOT NULL
+        AND to_regclass('pages_content_search_idx') IS NOT NULL AND to_regclass('artifacts_name_search_idx') IS NOT NULL
+        AND to_regclass('versions_filename_search_idx') IS NOT NULL AND EXISTS (SELECT FROM comments WHERE body='note')`).Scan(&intact); err != nil || !intact {
+		t.Fatalf("missing search indexes or existing comment: %v", err)
+	}
+	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
+		t.Fatalf("repeat 5: %v %v", applied, err)
+	}
+	if _, err := provider.DownTo(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 3); err == nil {
+		t.Fatal("down migration discarded comments")
+	}
+	if err := conn.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM comments WHERE body='note') AND EXISTS (SELECT FROM project_events) AND EXISTS (SELECT FROM artifacts WHERE deleted_at IS NOT NULL)").Scan(&intact); err != nil || !intact {
+		t.Fatalf("history missing: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, "DELETE FROM comments; UPDATE artifacts SET deleted_at=NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 3); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := provider.DownTo(ctx, 2); err == nil {

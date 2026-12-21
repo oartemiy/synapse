@@ -12,6 +12,7 @@ import (
 
 const (
 	activityAPI        = "GET /api/projects/{project}/activity"
+	searchAPI          = "GET /api/projects/{project}/search"
 	pageBodyLimit      = 512 * 1024
 	createPageForm     = "POST /projects/{project}/pages"
 	updatePageForm     = "POST /projects/{project}/pages/{page}/edit"
@@ -43,6 +44,11 @@ func Register(
 	pageWrite := func(pattern string, handler http.HandlerFunc) {
 		mux.Handle(pattern, http.MaxBytesHandler(handler, pageBodyLimit))
 	}
+	for _, path := range []string{"/projects/{project}/pages/{page}/comments", "/projects/{project}/artifacts/{artifact}/comments"} {
+		handle("GET /api"+path, p.listComments)
+		mux.Handle("POST /api"+path, http.MaxBytesHandler(http.HandlerFunc(p.createComment), 64*1024))
+		mux.Handle("POST "+path, http.MaxBytesHandler(http.HandlerFunc(p.commentForm), 64*1024))
+	}
 	handle("GET /{$}", p.home)
 	handle("GET /login", p.loginPage)
 	handle("POST /login", p.login)
@@ -54,6 +60,8 @@ func Register(
 	handle("POST /projects", p.createProjectForm)
 	handle("GET /projects/{project}", p.projectPage)
 	handle(activityAPI, p.activity)
+	handle(searchAPI, p.search)
+	handle("GET /projects/{project}/search", p.search)
 	handle("GET /projects/{project}/activity", p.activity)
 	handle("DELETE /api/projects/{project}/artifacts/{artifact}", p.deleteArtifact)
 	handle("POST /projects/{project}/artifacts/{artifact}/delete", p.deleteArtifact)

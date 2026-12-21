@@ -293,7 +293,7 @@ async function checkFilePermissions(owner, editor, viewer, editorName, viewerNam
   console.log('OK file permissions, metadata, default storage, old versions and inheritance after restart');
 }
 
-async function run(checkActivity) {
+async function run(checkMaterial, beforePublication) {
   const channel = process.env.SYNAPSE_BROWSER_CHANNEL;
   const browser = await chromium.launch(channel ? { channel } : {});
   try {
@@ -354,13 +354,15 @@ async function run(checkActivity) {
       await moveFile(editor, viewer, projectID, detail, directURL, secondBackend);
       await moveFile(editor, viewer, projectID, detail, directURL, backend);
     }
-    if (checkActivity) {
+    if (checkMaterial) {
       const oldVersionURL = await checkVersions(editor, viewer, detail, directURL);
       const anonymous = await browser.newPage({ acceptDownloads: true });
       const outsider = await account(browser, 'files_out_' + suffix);
       const projectURL = portal + '/projects/' + projectID;
+      if (beforePublication) await beforePublication({ editor, owner, detail, directURL, api, csrf });
       const published = await checkPublication(owner, editor, anonymous, projectURL, detail, name, directURL);
-      await checkActivity({ owner, viewer, editor, anonymous, outsider, viewerName, api, projectURL,
+      await checkMaterial({ owner, viewer, editor, anonymous, outsider, viewerName, api, projectURL, detail, compose,
+        loginViewer: () => login(viewer, portal, viewerName, password),
         directURL, oldVersionURL, published, newerData, restartPortal, csrf, backend });
       return;
     }

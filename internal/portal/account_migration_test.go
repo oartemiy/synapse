@@ -30,7 +30,7 @@ func testAccountMigration(t *testing.T, version int) {
 	if err := database.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO goose_db_version (version_id,is_applied) SELECT generate_series(4,$1::int),true`, version); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO goose_db_version (version_id,is_applied) SELECT generate_series(6,$1::int),true`, version); err != nil {
 		t.Fatal(err)
 	}
 	if version == 7 {
@@ -91,7 +91,8 @@ func testAccountMigration(t *testing.T, version int) {
 
 	// Fixtures use current service queries. Remove the new, empty fields and rules
 	// to reproduce the actual legacy schema before exercising the upgrade.
-	if _, err := pool.Exec(ctx, `DROP TABLE project_events;
+	if _, err := pool.Exec(ctx, `DROP INDEX pages_title_search_idx, pages_content_search_idx, artifacts_name_search_idx, versions_filename_search_idx;
+ DROP TABLE comments; DROP TABLE project_events;
  ALTER TABLE artifacts DROP COLUMN deleted_at;
  DROP TABLE artifact_permissions;
 		ALTER TABLE artifacts DROP COLUMN display_name, DROP COLUMN description`); err != nil {
@@ -137,8 +138,11 @@ func testAccountMigration(t *testing.T, version int) {
 		t.Fatal(err)
 	}
 	var upgraded bool
-	if err := restarted.QueryRow(ctx, "SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 3 AND NOT EXISTS (SELECT FROM project_events) FROM goose_db_version").Scan(&upgraded); err != nil || !upgraded {
-		t.Fatalf("expected schema version 3 without user_roles: %v", err)
+	if err := restarted.QueryRow(ctx, `SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 5
+        AND to_regclass('pages_content_search_idx') IS NOT NULL
+        AND NOT EXISTS (SELECT FROM comments) AND NOT EXISTS (SELECT FROM project_events)
+        FROM goose_db_version`).Scan(&upgraded); err != nil || !upgraded {
+		t.Fatalf("expected schema version 5 without user_roles: %v", err)
 	}
 	for _, table := range tables {
 		if digest(restarted, table) != snapshots[table] {

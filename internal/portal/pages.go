@@ -17,7 +17,8 @@ var pages string
 var pageLinkScript []byte
 
 var views = template.Must(template.New("portal").Funcs(template.FuncMap{
-	"pagePath": projectPagePath,
+	"pagePath":     projectPagePath,
+	"commentLines": commentLines,
 }).Parse(pages))
 
 func servePageLinkScript(w http.ResponseWriter, _ *http.Request) {

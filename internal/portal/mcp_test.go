@@ -382,10 +382,22 @@ func TestMCPProjects(t *testing.T) {
 	if err := service.SetArtifactPermission(t.Context(), ownerAccount.Principal(), shared.ID, hidden.ID, readerAccount.ID, acl.Deny); err != nil {
 		t.Fatal(err)
 	}
+	target := projects.CommentTarget{ProjectID: shared.ID, PageID: sharedPage.ID}
+	discussion, err := service.ListComments(t.Context(), ownerAccount.Principal(), target, projects.CommentWindow{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = service.CreateComment(t.Context(), ownerAccount.Principal(), target, identity.RandomToken()[:32], projects.CommentDraft{Revision: discussion.Revision, Text: "private-discussion-marker"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rest := decode[projects.Page](t, restPage(reader, shared.ID, sharedPage.ID, http.StatusOK))
 	for _, token := range []string{readerToken, pagesOnly} {
 		response := callPage(token, sharedPage.ID)
 		status(t, response, http.StatusOK)
+		if strings.Contains(response.Body.String(), "private-discussion-marker") {
+			t.Fatal("MCP exposed a page comment")
+		}
 		if strings.Contains(response.Body.String(), hidden.ID) || strings.Contains(response.Body.String(), hidden.Filename) {
 			t.Fatal("MCP exposed a hidden attachment")
 		}

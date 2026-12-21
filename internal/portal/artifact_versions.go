@@ -7,6 +7,7 @@ import (
 )
 
 type artifactVersionsView struct {
+	Comments    discussionView
 	Current     artifactLink
 	CanEdit     bool
 	CanManage   bool
@@ -48,7 +49,7 @@ func (p *handler) artifactVersionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	view := artifactVersionsView{Current: linkToArtifact(result.Current), Items: artifactLinks(result.Items)}
 	if result.NextBefore != "" {
-		view.Next = artifactPageURL(view.Current.HistoryURL, "before", &result.NextBefore)
+		view.Next = materialURL(r, view.Current.HistoryURL, "before", result.NextBefore)
 	}
 	view.CanEdit, view.CanManage = result.Rights.Edit, result.Rights.Manage
 	if view.CanManage {
@@ -68,6 +69,10 @@ func (p *handler) artifactVersionsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if view.CanEdit {
 		view.Upload.CSRF, view.Upload.UploadKey = p.browser(w, r), newUploadKey()
+	}
+	view.Comments, ok = p.discussion(w, r, actor, 0, result.Current.VersionNumber)
+	if !ok {
+		return
 	}
 	page(w, http.StatusOK, "artifactVersions", view)
 }

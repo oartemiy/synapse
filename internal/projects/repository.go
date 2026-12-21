@@ -54,6 +54,8 @@ type LockedProject struct {
 }
 
 type Repository interface {
+	SearchMaterials(ctx context.Context, projectID, userID string, query SearchQuery) (ProjectRelationship, []SearchItem, error)
+	ReadDiscussion(ctx context.Context, actor acl.Principal, target CommentTarget, window CommentWindow) (Discussion, error)
 	ListProjectEvents(ctx context.Context, projectID, userID, cursor string, limit int32) (ProjectRelationship, []ActivityItem, error)
 	ListPublicationOptions(ctx context.Context, projectID string) ([]PublicationOption, error)
 	ListPublications(ctx context.Context, beforeID string, limit int32) ([]Publication, error)
@@ -86,6 +88,8 @@ type Repository interface {
 
 // ProjectTransaction operates on the project locked by WithLockedProject.
 type ProjectTransaction interface {
+	FindCommentRequest(ctx context.Context, userID, key string) (CommentTarget, Comment, error)
+	InsertComment(ctx context.Context, target CommentTarget, userID, key string, draft CommentDraft) (Comment, error)
 	AppendEvent(ctx context.Context, event Event) error
 	MemberFileRule(ctx context.Context, artifactID, userID string) (acl.ProjectRole, acl.FileAccess, error)
 	MarkArtifactDeleted(ctx context.Context, artifactID string) error

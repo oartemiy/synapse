@@ -88,7 +88,10 @@ func (p *handler) attachmentView(w http.ResponseWriter, r *http.Request, actor a
 	}
 	path := projectPagePath(result.ProjectID, result.ID)
 	view := pageAttachments{
-		Attachments: artifactLinks(list.Items), Next: artifactPageURL(path, "attachments", list.NextCursor),
+		Attachments: artifactLinks(list.Items),
+	}
+	if list.NextCursor != nil {
+		view.Next = materialURL(r, path, "attachments", *list.NextCursor)
 	}
 	if list.CanAttach {
 		options, err := p.projects.ListArtifacts(r.Context(), actor, result.ProjectID, "", "", query.Get("choices"))
@@ -97,7 +100,9 @@ func (p *handler) attachmentView(w http.ResponseWriter, r *http.Request, actor a
 		}
 		if options.CanAttach {
 			view.Choices, view.CSRF = options.Items, p.browser(w, r)
-			view.NextChoices = artifactPageURL(path, "choices", options.NextCursor)
+			if options.NextCursor != nil {
+				view.NextChoices = materialURL(r, path, "choices", *options.NextCursor)
+			}
 		}
 	}
 	return view, nil
