@@ -12,7 +12,7 @@ func TestProjectRolePolicy(t *testing.T) {
 		{"outsider", Principal{ID: "outsider"}, "", nil},
 		{"viewer", Principal{ID: "member"}, Viewer, []ProjectAction{ReadProject, ReadPage, ReadArtifact}},
 		{"editor", Principal{ID: "member"}, Editor, []ProjectAction{ReadProject, ReadPage, EditPage, CommentMaterial, ReadArtifact, UploadArtifact, MoveArtifact, AttachArtifact}},
-		{"owner", Principal{ID: "owner"}, "", []ProjectAction{ReadProject, ReadPage, EditPage, CommentMaterial, ReadArtifact, UploadArtifact, MoveArtifact, AttachArtifact, PublishProject, RevokePublication, ManageProjectMembers}},
+		{"owner", Principal{ID: "owner"}, "", []ProjectAction{ReadProject, ReadPage, EditPage, CommentMaterial, ReadArtifact, UploadArtifact, MoveArtifact, AttachArtifact, PublishProject, RevokePublication, ManageProjectMembers, ManageGuestLinks}},
 		{"unknown project role", Principal{ID: "member"}, "unknown", nil},
 		{"forged owner role", Principal{ID: "member"}, owner, nil},
 		{"anonymous", Principal{}, Editor, nil},
@@ -23,7 +23,7 @@ func TestProjectRolePolicy(t *testing.T) {
 			for _, action := range tc.want {
 				expected[action] = true
 			}
-			for _, action := range []ProjectAction{ReadProject, ReadPage, EditPage, CommentMaterial, ReadArtifact, UploadArtifact, MoveArtifact, AttachArtifact, PublishProject, RevokePublication, ManageProjectMembers, "unknown"} {
+			for _, action := range []ProjectAction{ReadProject, ReadPage, EditPage, CommentMaterial, ReadArtifact, UploadArtifact, MoveArtifact, AttachArtifact, PublishProject, RevokePublication, ManageProjectMembers, ManageGuestLinks, "unknown"} {
 				if got := CanAccessProject(tc.actor, "owner", tc.role, action); got != expected[action] {
 					t.Errorf("action %q: got %t, want %t", action, got, expected[action])
 				}

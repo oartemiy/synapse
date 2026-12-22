@@ -45,8 +45,8 @@ type PageVersion struct {
 
 type ProjectPages struct {
 	Project
-	Pages                                                []PageSummary
-	CanEdit, CanInvite, CanPublish, CanRevokePublication bool
+	Pages                                                                     []PageSummary
+	CanEdit, CanInvite, CanPublish, CanRevokePublication, CanManageGuestLinks bool
 }
 
 type PageAccess struct {
@@ -66,6 +66,7 @@ func (s *Service) ListPages(ctx context.Context, actor acl.Principal, projectID 
 		Project: row.Project, Pages: row.Pages,
 		CanEdit:              row.can(actor, acl.EditPage),
 		CanInvite:            row.can(actor, acl.ManageProjectMembers),
+		CanManageGuestLinks:  row.can(actor, acl.ManageGuestLinks),
 		CanPublish:           row.can(actor, acl.PublishProject),
 		CanRevokePublication: row.can(actor, acl.RevokePublication),
 	}, nil

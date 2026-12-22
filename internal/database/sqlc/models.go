@@ -61,6 +61,29 @@ type Comment struct {
 	RequestID     pgtype.UUID
 }
 
+type GuestLink struct {
+	ID             pgtype.UUID
+	ProjectID      pgtype.UUID
+	PageID         pgtype.UUID
+	SourceRevision int64
+	Title          string
+	Content        string
+	CreatedBy      pgtype.UUID
+	RequestID      pgtype.UUID
+	SecretHash     string
+	CreatedAt      pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	RevokedAt      pgtype.Timestamptz
+}
+
+type GuestLinkFile struct {
+	ProjectID     pgtype.UUID
+	LinkID        pgtype.UUID
+	PageID        pgtype.UUID
+	ArtifactID    pgtype.UUID
+	VersionNumber int64
+}
+
 type OidcAccessToken struct {
 	ID        string
 	SessionID string

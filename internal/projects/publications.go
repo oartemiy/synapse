@@ -35,25 +35,6 @@ type PublicationOption struct {
 	Files    []PublishedFile
 }
 
-type PublishedFile struct {
-	VersionID     string
-	VersionNumber int64
-	Filename      string
-	SizeBytes     int64
-}
-
-type PublishedFileLocation struct {
-	PublishedFile
-	BackendKey string
-	ObjectKey  string
-}
-
-type PublishedPage struct {
-	PageSummary
-	Content string
-	Files   []PublishedFile
-}
-
 type PublicationSnapshot struct {
 	Publication
 	Pages []PublishedPage
@@ -158,20 +139,13 @@ func validatePublicationSelection(pages []PublicationSelection) error {
 	pageIDs := make(map[string]bool, len(pages))
 	files := 0
 	for _, p := range pages {
-		if !compactID.MatchString(p.PageID) || p.Revision <= 0 || pageIDs[p.PageID] {
+		if pageIDs[p.PageID] {
 			return ErrPublicationSelection
 		}
 		pageIDs[p.PageID] = true
 		files += len(p.VersionIDs)
-		if files > MaxPublicationFiles {
+		if files > MaxPublicationFiles || !validSnapshotSelection(p.PageID, p.Revision, p.VersionIDs) {
 			return ErrPublicationSelection
-		}
-		versionIDs := make(map[string]bool, len(p.VersionIDs))
-		for _, id := range p.VersionIDs {
-			if !compactID.MatchString(id) || versionIDs[id] {
-				return ErrPublicationSelection
-			}
-			versionIDs[id] = true
 		}
 	}
 	return nil
@@ -202,6 +176,5 @@ func (s *Service) OpenPublishedFile(ctx context.Context, publicationID, pageID, 
 	if err != nil {
 		return PublishedFile{}, nil, err
 	}
-	body, err := s.openArtifactContent(ctx, location.BackendKey, location.ObjectKey, location.SizeBytes)
-	return location.PublishedFile, body, err
+	return s.openSnapshotFile(ctx, location)
 }

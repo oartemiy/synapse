@@ -54,6 +54,11 @@ type LockedProject struct {
 }
 
 type Repository interface {
+	GuestOptions(ctx context.Context, actor acl.Principal, projectID, pageID string) (GuestLinkOption, error)
+	GuestLinks(ctx context.Context, actor acl.Principal, projectID, before string) (GuestHistory, error)
+	GuestPage(ctx context.Context, hash string) (PublishedPage, error)
+	GuestFile(ctx context.Context, hash, versionID string) (PublishedFileLocation, error)
+
 	SearchMaterials(ctx context.Context, projectID, userID string, query SearchQuery) (ProjectRelationship, []SearchItem, error)
 	ReadDiscussion(ctx context.Context, actor acl.Principal, target CommentTarget, window CommentWindow) (Discussion, error)
 	ListProjectEvents(ctx context.Context, projectID, userID, cursor string, limit int32) (ProjectRelationship, []ActivityItem, error)
@@ -88,6 +93,8 @@ type Repository interface {
 
 // ProjectTransaction operates on the project locked by WithLockedProject.
 type ProjectTransaction interface {
+	CreateGuestLink(ctx context.Context, owner, key, hash string, selection GuestSelection) (IssuedGuestLink, error)
+	RevokeGuestLink(ctx context.Context, id string) error
 	CommentWriter
 	AppendEvent(ctx context.Context, event Event) error
 	MemberFileRule(ctx context.Context, artifactID, userID string) (acl.ProjectRole, acl.FileAccess, error)

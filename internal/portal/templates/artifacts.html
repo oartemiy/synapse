@@ -92,7 +92,7 @@
 {{end}}
 {{if .CanManage}}
 <h2>File access</h2>
-<p>Rules apply to all versions. Published copies remain public until their snapshots are revoked.</p>
+<p>Rules apply to all versions in this project. Revoke guest links separately. Published copies remain public until their snapshots are revoked.</p>
 {{range .Permissions}}
 <form method="post" action="/projects/{{$.Current.ProjectID}}/artifacts/{{$.Current.ID}}/permissions/{{.UserID}}">
   <input type="hidden" name="csrf" value="{{$.Upload.CSRF}}">
@@ -109,7 +109,7 @@
 </form>
 {{else}}<p>No active project members.</p>{{end}}
 <h2>Delete file</h2>
-<p>All versions will disappear from this project. Published copies remain public until you
+<p>All versions will disappear from this project and guest downloads will stop. Shared page text stays accessible. Published copies remain public until you
 <a href="/projects/{{.Current.ProjectID}}/publications">revoke their snapshots</a>.</p>
 <form method="post" action="/projects/{{.Current.ProjectID}}/artifacts/{{.Current.ID}}/delete">
   <input type="hidden" name="csrf" value="{{.Upload.CSRF}}">

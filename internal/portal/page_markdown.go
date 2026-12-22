@@ -18,17 +18,25 @@ var pageMarkdown = goldmark.New(goldmark.WithParserOptions(
 	parser.WithASTTransformers(util.Prioritized(pageLinkPolicy{}, 100)),
 ))
 
+var guestMarkdown = goldmark.New(goldmark.WithParserOptions(
+	parser.WithASTTransformers(util.Prioritized(pageLinkPolicy{guest: true}, 100)),
+))
+
 func renderPageMarkdown(content string) (template.HTML, error) {
+	return renderMarkdown(pageMarkdown, content)
+}
+
+func renderMarkdown(renderer goldmark.Markdown, content string) (template.HTML, error) {
 	var output bytes.Buffer
-	if err := pageMarkdown.Convert([]byte(content), &output); err != nil {
+	if err := renderer.Convert([]byte(content), &output); err != nil {
 		return "", err
 	}
 	return template.HTML(output.String()), nil //nolint:gosec // Goldmark omits raw HTML and the AST transformer enforces the link policy.
 }
 
-type pageLinkPolicy struct{}
+type pageLinkPolicy struct{ guest bool }
 
-func (pageLinkPolicy) Transform(document *ast.Document, reader text.Reader, _ parser.Context) {
+func (policy pageLinkPolicy) Transform(document *ast.Document, reader text.Reader, _ parser.Context) {
 	source := reader.Source()
 	var unwrap []ast.Node
 	// Collect descendants before their parents and leave the tree intact during the walk.
@@ -38,11 +46,11 @@ func (pageLinkPolicy) Transform(document *ast.Document, reader text.Reader, _ pa
 		}
 		switch link := node.(type) {
 		case *ast.Link:
-			if !allowedPageLink(util.URLEscape(link.Destination, true)) {
+			if policy.guest || !allowedPageLink(util.URLEscape(link.Destination, true)) {
 				unwrap = append(unwrap, link)
 			}
 		case *ast.AutoLink:
-			if link.AutoLinkType == ast.AutoLinkEmail || !allowedPageLink(util.URLEscape(link.URL(source), false)) {
+			if policy.guest || link.AutoLinkType == ast.AutoLinkEmail || !allowedPageLink(util.URLEscape(link.URL(source), false)) {
 				unwrap = append(unwrap, link)
 			}
 		case *ast.Image:
@@ -54,7 +62,11 @@ func (pageLinkPolicy) Transform(document *ast.Document, reader text.Reader, _ pa
 	for _, node := range unwrap {
 		parent := node.Parent()
 		if link, ok := node.(*ast.AutoLink); ok {
-			parent.ReplaceChild(parent, node, ast.NewString(link.Label(source)))
+			label := link.Label(source)
+			if policy.guest {
+				label = []byte("[link]")
+			}
+			parent.ReplaceChild(parent, node, ast.NewString(label))
 			continue
 		}
 		for child := node.FirstChild(); child != nil; child = node.FirstChild() {

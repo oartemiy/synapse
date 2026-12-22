@@ -11,6 +11,9 @@ import (
 )
 
 const (
+	guestLinkBase      = "/projects/{project}/guest-links"
+	guestHistoryAPI    = "GET /api" + guestLinkBase
+	guestIssueAPI      = "POST /api" + guestLinkBase
 	activityAPI        = "GET /api/projects/{project}/activity"
 	searchAPI          = "GET /api/projects/{project}/search"
 	largeFormLimit     = 512 * 1024
@@ -45,6 +48,7 @@ func Register(
 	routes.artifactRoutes()
 	routes.publicationRoutes()
 	routes.commentRoutes()
+	routes.guestLinkRoutes()
 }
 
 type portalRoutes struct {
@@ -146,6 +150,18 @@ func (p portalRoutes) publicationRoutes() {
 	p.handle("GET /publications", p.publicationCatalog)
 	p.handle("GET /publications/{publication}", p.readPublication)
 	p.mux.Handle("GET /publications/{publication}/pages/{page}/files/{version}/download", artifactTransfer(p.downloadPublishedFile, 0))
+}
+
+func (p portalRoutes) guestLinkRoutes() {
+	p.handle("GET "+guestLinkBase+"/new", p.guestLinkForm)
+	p.handle("GET "+guestLinkBase, p.guestLinkList)
+	p.handle(guestHistoryAPI, p.guestLinkList)
+	p.handle("POST "+guestLinkBase, p.issueGuestLink)
+	p.handle(guestIssueAPI, p.issueGuestLinkAPI)
+	p.handle("POST "+guestLinkBase+"/{link}/revoke", p.revokeGuestLink)
+	p.handle("DELETE /api"+guestLinkBase+"/{link}", p.revokeGuestLink)
+	p.handle("GET /g/{secret}", p.guestPage)
+	p.mux.Handle("GET /g/{secret}/files/{version}/download", artifactTransfer(p.downloadGuestFile, 0))
 }
 
 func (p portalRoutes) commentRoutes() {

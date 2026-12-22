@@ -391,10 +391,29 @@ func TestMCPProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rest := decode[projects.Page](t, restPage(reader, shared.ID, sharedPage.ID, http.StatusOK))
+	beforeGrant := restPage(reader, shared.ID, sharedPage.ID, http.StatusOK)
+	grantLink, err := service.IssueGuestLink(t.Context(), ownerAccount.Principal(), shared.ID, identity.RandomToken()[:32], projects.GuestSelection{
+		PageID: sharedPage.ID, Revision: discussion.Revision, VersionIDs: []string{hidden.VersionID}, TTLDays: 7,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestResponse := reader.request(http.MethodGet, "/g/"+grantLink.Secret, "", "", nil)
+	status(t, guestResponse, http.StatusOK)
+	if strings.Contains(guestResponse.Body.String(), "private-discussion-marker") || !strings.Contains(guestResponse.Body.String(), hidden.Filename) {
+		t.Fatal("incorrect guest scope")
+	}
+	afterGrant := restPage(reader, shared.ID, sharedPage.ID, http.StatusOK)
+	if beforeGrant.Header().Get("ETag") != afterGrant.Header().Get("ETag") || beforeGrant.Body.String() != afterGrant.Body.String() {
+		t.Fatal("guest grant changed the private page")
+	}
+	rest := decode[projects.Page](t, afterGrant)
 	for _, token := range []string{readerToken, pagesOnly} {
 		response := callPage(token, sharedPage.ID)
 		status(t, response, http.StatusOK)
+		if strings.Contains(response.Body.String(), grantLink.Secret) || strings.Contains(response.Body.String(), grantLink.ID) {
+			t.Fatal("MCP exposed a guest link")
+		}
 		if strings.Contains(response.Body.String(), "private-discussion-marker") {
 			t.Fatal("MCP exposed a page comment")
 		}

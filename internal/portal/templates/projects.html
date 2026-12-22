@@ -45,13 +45,14 @@
 <p><a href="/projects/{{.Project.ID}}/activity">Activity</a></p>
 <p><a href="/projects/{{.Project.ID}}/artifacts">Artifacts</a></p>
 {{if .CanPublish}}<p><a href="/projects/{{.Project.ID}}/publications/new">Publish snapshot</a></p>{{end}}
+{{if .CanManageGuestLinks}}<p><a href="/projects/{{.Project.ID}}/guest-links">Manage guest links</a></p>{{end}}
 {{if .CanRevokePublication}}<p><a href="/projects/{{.Project.ID}}/publications">Manage publications</a></p>{{end}}
 <section>
 <h2>Pages</h2>
 {{if .CanEdit}}<p><a href="/projects/{{.Project.ID}}/pages/new">Create page</a></p>{{end}}
 {{if .Pages}}
 <ul>
-  {{range .Pages}}<li><a href="{{pagePath $.Project.ID .ID}}">{{.Title}}</a></li>{{end}}
+  {{range .Pages}}<li><a href="{{pagePath $.Project.ID .ID}}">{{.Title}}</a>{{if $.CanManageGuestLinks}} · <a href="/projects/{{$.Project.ID}}/guest-links/new?page={{.ID}}">Share a page</a>{{end}}</li>{{end}}
 </ul>
 {{else}}<p>No pages yet.</p>{{end}}
 </section>

@@ -3,6 +3,7 @@ package app
 import (
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/oartemiy/synapse/internal/config"
@@ -35,6 +36,15 @@ func applyHTTPPolicy(cfg config.Config, mux *http.ServeMux) http.Handler {
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", csp)
+		// Reject noncanonical guest URLs before ServeMux can echo a secret in Location.
+		clean := path.Clean(r.URL.Path)
+		if strings.HasPrefix(r.URL.Path, "/g/") || strings.HasPrefix(clean, "/g/") || clean == "/g" {
+			portal.ProtectGuestResponse(w)
+			if clean != r.URL.Path || r.URL.EscapedPath() != clean || r.URL.RawQuery != "" || r.URL.ForceQuery || clean == "/g" {
+				http.Error(w, "Not found", http.StatusNotFound)
+				return
+			}
+		}
 		if !strings.EqualFold(r.Host, host) {
 			http.Error(w, "Unrecognized host", http.StatusMisdirectedRequest)
 			return

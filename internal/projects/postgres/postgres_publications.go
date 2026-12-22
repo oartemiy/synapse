@@ -10,6 +10,10 @@ import (
 	"github.com/oartemiy/synapse/internal/projects"
 )
 
+func snapshotFile(id pgtype.UUID, filename string, number, size int64) projects.PublishedFile {
+	return projects.PublishedFile{VersionID: database.FormatID(id), Filename: filename, VersionNumber: number, SizeBytes: size}
+}
+
 func (r *postgresRepository) ListPublicationOptions(ctx context.Context, projectID string) ([]projects.PublicationOption, error) {
 	rows, err := r.queries.ListPublicationOptions(ctx, database.ParseID(projectID))
 	if err != nil {
@@ -25,10 +29,7 @@ func (r *postgresRepository) ListPublicationOptions(ctx context.Context, project
 		}
 		if row.VersionID.Valid {
 			page := &pages[len(pages)-1]
-			page.Files = append(page.Files, projects.PublishedFile{
-				VersionID: database.FormatID(row.VersionID), Filename: row.Filename,
-				VersionNumber: row.VersionNumber, SizeBytes: row.SizeBytes,
-			})
+			page.Files = append(page.Files, snapshotFile(row.VersionID, row.Filename, row.VersionNumber, row.SizeBytes))
 		}
 	}
 	return pages, nil
@@ -123,10 +124,7 @@ func (r *postgresRepository) GetPublication(ctx context.Context, publicationID s
 	}
 	filesByPage := make(map[pgtype.UUID][]projects.PublishedFile)
 	for _, row := range files {
-		filesByPage[row.PageID] = append(filesByPage[row.PageID], projects.PublishedFile{
-			VersionID: database.FormatID(row.VersionID), Filename: row.Filename,
-			VersionNumber: row.VersionNumber, SizeBytes: row.SizeBytes,
-		})
+		filesByPage[row.PageID] = append(filesByPage[row.PageID], snapshotFile(row.VersionID, row.Filename, row.VersionNumber, row.SizeBytes))
 	}
 	snapshot := projects.PublicationSnapshot{
 		Publication: projects.Publication{ID: database.FormatID(id), Title: publication.Title, PublishedAt: publication.PublishedAt.Time},

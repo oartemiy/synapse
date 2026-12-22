@@ -1,0 +1,76 @@
+{{define "guestLinkForm"}}<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Share a page · Synapse</title></head>
+<body><main>
+<p><a href="/projects/{{.ProjectID}}">Back to project</a></p>
+<h1>Share a page</h1>
+<p>Review the guest preview, including any private information in the text. Links in the text will be inactive.</p>
+<article><h2>{{.Title}}</h2>{{.Rendered}}</article>
+<form method="post" action="/projects/{{.ProjectID}}/guest-links">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="request_id" value="{{.Key}}">
+  <input type="hidden" name="page_id" value="{{.PageID}}">
+  <input type="hidden" name="revision" value="{{.Revision}}">
+  <fieldset><legend>Optional files (up to {{.MaxFiles}})</legend>
+    {{range .Files}}<p><label><input type="checkbox" name="version_id" value="{{.VersionID}}"> {{.Filename}} · v{{.VersionNumber}} · {{.SizeBytes}} bytes</label></p>
+    {{else}}<p>No files attached.</p>{{end}}
+  </fieldset>
+  <p><label>Days of access <input type="number" min="1" max="{{.MaxDays}}" name="ttl_days" value="{{.Days}}" required></label></p>
+  <p>Guests will see revision {{.Revision}} and the selected versions. Later edits and new uploads stay private. Deleting a file stops guest downloads of that file.</p>
+  <p><strong>Anyone with the page or download address can read the entire selection, even a member denied access in the project.</strong></p>
+  <button type="submit">Create guest link</button>
+</form>
+</main></body></html>{{end}}
+
+{{define "guestIssued"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Guest link created · Synapse</title></head>
+<body><main>
+<h1>Guest link created</h1>
+<p>Copy the address now. It will only be shown once.</p>
+<label>Guest link <input readonly size="60" value="{{.URL}}"></label>
+<p>ID <code>{{.ID}}</code> · Expires {{.ExpiresAt.UTC.Format "2 Jan 2006, 15:04:05 UTC"}}</p>
+<p><a href="/projects/{{.ProjectID}}/guest-links">Manage guest links</a></p>
+</main></body></html>{{end}}
+
+{{define "guestDuplicate"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Already issued · Synapse</title></head>
+<body><main>
+<h1>Guest link already issued</h1>
+<p>If you lost the address, revoke <code>{{.ID}}</code> and create a new link.</p>
+<p><a href="/projects/{{.ProjectID}}/guest-links">Manage guest links</a></p>
+</main></body></html>{{end}}
+
+{{define "guestLinkList"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Guest links · Synapse</title></head>
+<body><main>
+<p><a href="/projects/{{.ProjectID}}">Back to project</a></p>
+<h1>Guest links</h1>
+{{range .Items}}
+<section>
+<h2>{{.Title}} · revision {{.Revision}}</h2>
+<p>ID <code>{{.ID}}</code> · {{.Status}}</p>
+<p>Created {{.CreatedAt.UTC.Format "2 Jan 2006, 15:04:05 UTC"}} · Expires {{.ExpiresAt.UTC.Format "2 Jan 2006, 15:04:05 UTC"}}
+{{if .RevokedAt}} · Revoked {{.RevokedAt.UTC.Format "2 Jan 2006, 15:04:05 UTC"}}{{end}}</p>
+{{if .Files}}<ul>{{range .Files}}<li>{{.Filename}} · v{{.VersionNumber}}{{if .Deleted}} (unavailable){{end}}</li>{{end}}</ul>{{else}}<p>Page only</p>{{end}}
+{{if eq .Status "active"}}
+<details><summary>Revoke guest link</summary>
+<p>This will close the page and all downloads for this link only.</p>
+<form method="post" action="/projects/{{$.ProjectID}}/guest-links/{{.ID}}/revoke">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<button type="submit">Confirm revocation</button>
+</form></details>
+{{end}}
+</section>
+{{else}}<p>No guest links yet.</p>{{end}}
+{{if .NextBefore}}<p><a href="/projects/{{.ProjectID}}/guest-links?before={{.NextBefore}}">Older links</a></p>{{end}}
+</main></body></html>{{end}}
+
+{{define "guestPage"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title></head>
+<body><main>
+<h1>{{.Title}}</h1>
+<article>{{.Rendered}}</article>
+{{if .Files}}<h2>Downloads</h2>
+<ul>{{range .Files}}<li><a href="{{$.DownloadBase}}{{.VersionID}}/download">{{.Filename}} · v{{.VersionNumber}}</a> ({{.SizeBytes}} bytes)</li>{{end}}</ul>
+{{end}}
+</main></body></html>{{end}}

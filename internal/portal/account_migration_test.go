@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 
 	"github.com/oartemiy/synapse/internal/acl"
@@ -18,6 +20,7 @@ import (
 )
 
 func TestAccountMigration(t *testing.T) {
+	t.Run("schema-5", func(t *testing.T) { testAccountMigration(t, 5) })
 	for _, version := range []int{7, 8} {
 		t.Run(fmt.Sprintf("legacy-%d", version), func(t *testing.T) { testAccountMigration(t, version) })
 	}
@@ -26,12 +29,26 @@ func TestAccountMigration(t *testing.T) {
 func testAccountMigration(t *testing.T, version int) {
 	ctx := t.Context()
 	pool := isolatedTestPool(t)
-	// Prepare data using current queries before reconstructing the legacy schema.
-	if err := database.Migrate(ctx, pool); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO goose_db_version (version_id,is_applied) SELECT generate_series(6,$1::int),true`, version); err != nil {
-		t.Fatal(err)
+	if version == 5 {
+		conn := stdlib.OpenDB(*pool.Config().ConnConfig)
+		provider, err := goose.NewProvider(goose.DialectPostgres, conn, os.DirFS("../database/migrations"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := provider.UpTo(ctx, 5); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		// Prepare data using current queries before reconstructing the legacy schema.
+		if err := database.Migrate(ctx, pool); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO goose_db_version (version_id,is_applied) SELECT generate_series(7,$1::int),true`, version); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if version == 7 {
 		if _, err := pool.Exec(ctx, `
@@ -89,24 +106,37 @@ func testAccountMigration(t *testing.T, version int) {
 	assertSubject(adminBrowser, adminToken, formerAdmin)
 	assertSubject(memberBrowser, memberToken, formerMember)
 
-	// Fixtures use current service queries. Remove the new, empty fields and rules
-	// to reproduce the actual legacy schema before exercising the upgrade.
-	if _, err := pool.Exec(ctx, `DROP INDEX pages_title_search_idx, pages_content_search_idx, artifacts_name_search_idx, versions_filename_search_idx;
+	if version == 5 {
+		if err := before.service.SetArtifactPermission(ctx, formerMember.Principal(), project.ID, artifact.ID, formerAdmin.ID, acl.View); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := before.service.CreateComment(ctx, formerMember.Principal(), projects.CommentTarget{ProjectID: project.ID, PageID: projectPage.ID}, identity.RandomToken()[:32], projects.CommentDraft{Revision: projectPage.Revision, Text: "before upgrade"}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		// Fixtures use current service queries. Remove the new, empty fields and rules
+		// to reproduce the actual legacy schema before exercising the upgrade.
+		if _, err := pool.Exec(ctx, `DROP TABLE guest_link_files; DROP TABLE guest_links;
+ DROP INDEX pages_title_search_idx, pages_content_search_idx, artifacts_name_search_idx, versions_filename_search_idx;
  DROP TABLE comments; DROP TABLE project_events;
  ALTER TABLE artifacts DROP COLUMN deleted_at;
  DROP TABLE artifact_permissions;
 		ALTER TABLE artifacts DROP COLUMN display_name, DROP COLUMN description`); err != nil {
-		t.Fatal(err)
+			t.Fatal(err)
+		}
 	}
 	// Compare every persisted row, including password hashes and key material,
 	// without printing their values if the migration changes anything.
 	tables := []string{"users", "sessions", "oidc_keys", "oidc_requests", "oidc_access_tokens", "projects",
 		"project_memberships", "project_invitations", "pages", "project_storage_connections", "artifacts", "artifact_versions", "page_artifacts",
 		"project_publications", "publication_pages", "publication_files"}
+	if version == 5 {
+		tables = append(tables, "comments", "project_events", "artifact_permissions")
+	}
 	digest := func(pool *pgxpool.Pool, table string) string {
 		t.Helper()
 		query := "SELECT md5(COALESCE(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r))::text, '[]')) FROM " + pgx.Identifier{table}.Sanitize() + " r"
-		if table == "artifacts" {
+		if table == "artifacts" && version != 5 {
 			query = "SELECT md5(jsonb_agg(to_jsonb(r) ORDER BY id)::text) FROM (SELECT id, project_id, created_at FROM artifacts) r"
 		}
 		var result string
@@ -120,12 +150,14 @@ func testAccountMigration(t *testing.T, version int) {
 		snapshots[table] = digest(pool, table)
 	}
 
-	upgrade, err := os.ReadFile("../../scripts/upgrade-schema.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, string(upgrade)); err != nil {
-		t.Fatal(err)
+	if version != 5 {
+		upgrade, err := os.ReadFile("../../scripts/upgrade-schema.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, string(upgrade)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfg := pool.Config()
 	pool.Close()
@@ -138,11 +170,12 @@ func testAccountMigration(t *testing.T, version int) {
 		t.Fatal(err)
 	}
 	var upgraded bool
-	if err := restarted.QueryRow(ctx, `SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 5
+	if err := restarted.QueryRow(ctx, `SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 6
         AND to_regclass('pages_content_search_idx') IS NOT NULL
-        AND NOT EXISTS (SELECT FROM comments) AND NOT EXISTS (SELECT FROM project_events)
-        FROM goose_db_version`).Scan(&upgraded); err != nil || !upgraded {
-		t.Fatalf("expected schema version 5 without user_roles: %v", err)
+        AND NOT EXISTS (SELECT FROM guest_links)
+        AND EXISTS (SELECT FROM comments) = $1 AND EXISTS (SELECT FROM project_events) = $1
+        FROM goose_db_version`, version == 5).Scan(&upgraded); err != nil || !upgraded {
+		t.Fatalf("expected schema version 6 without user_roles: %v", err)
 	}
 	for _, table := range tables {
 		if digest(restarted, table) != snapshots[table] {

@@ -65,8 +65,8 @@ func TestSchemaMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 5 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 || applied[2].Source.Version != 3 || applied[3].Source.Version != 4 || applied[4].Source.Version != 5 {
-		t.Fatalf("expected baseline, permissions, activity, comments and search migrations, applied %v", applied)
+	if len(applied) != 6 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 || applied[2].Source.Version != 3 || applied[3].Source.Version != 4 || applied[4].Source.Version != 5 || applied[5].Source.Version != 6 {
+		t.Fatalf("expected baseline, permissions, activity, comments, search and guest link migrations, applied %v", applied)
 	}
 	assertGeneratedIdentity()
 
@@ -139,7 +139,7 @@ func TestSchemaMigrations(t *testing.T) {
         SELECT p.id,pg.id,pg.revision,p.owner_id,'note',gen_random_uuid() FROM projects p JOIN pages pg ON pg.project_id=p.id`); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 5 {
+	if applied, err := provider.UpTo(ctx, 5); err != nil || len(applied) != 1 || applied[0].Source.Version != 5 {
 		t.Fatalf("upgrade from 4: %v %v", applied, err)
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('pages_title_search_idx') IS NOT NULL
@@ -147,8 +147,22 @@ func TestSchemaMigrations(t *testing.T) {
         AND to_regclass('versions_filename_search_idx') IS NOT NULL AND EXISTS (SELECT FROM comments WHERE body='note')`).Scan(&intact); err != nil || !intact {
 		t.Fatalf("missing search indexes or existing comment: %v", err)
 	}
+	if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 6 {
+		t.Fatalf("upgrade from 5: %v %v", applied, err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO guest_links (project_id,page_id,source_revision,title,content,created_by,request_id,secret_hash,expires_at)
+        SELECT p.project_id,p.id,p.revision,p.title,p.content,pr.owner_id,uuidv7(),repeat('a',64),statement_timestamp()+interval '1 hour'
+        FROM pages p JOIN projects pr ON pr.id=p.project_id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 5); err == nil {
+		t.Fatal("down migration discarded guest links")
+	}
+	if _, err := conn.ExecContext(ctx, "DELETE FROM guest_links"); err != nil {
+		t.Fatal(err)
+	}
 	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
-		t.Fatalf("repeat 5: %v %v", applied, err)
+		t.Fatalf("repeat 6: %v %v", applied, err)
 	}
 	if _, err := provider.DownTo(ctx, 4); err != nil {
 		t.Fatal(err)

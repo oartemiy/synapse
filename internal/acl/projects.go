@@ -21,6 +21,7 @@ const (
 	AttachArtifact       ProjectAction = "attach_artifact"
 	PublishProject       ProjectAction = "publish_project"
 	RevokePublication    ProjectAction = "revoke_publication"
+	ManageGuestLinks     ProjectAction = "manage_guest_links"
 	ManageProjectMembers ProjectAction = "manage_project_members"
 )
 
@@ -30,7 +31,7 @@ var projectActions = map[ProjectRole]map[ProjectAction]bool{
 	owner: {
 		ReadProject: true, ReadPage: true, EditPage: true, CommentMaterial: true,
 		ReadArtifact: true, UploadArtifact: true, MoveArtifact: true, AttachArtifact: true,
-		PublishProject: true, RevokePublication: true, ManageProjectMembers: true,
+		PublishProject: true, RevokePublication: true, ManageProjectMembers: true, ManageGuestLinks: true,
 	},
 }
 
