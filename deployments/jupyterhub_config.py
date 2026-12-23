@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -6,7 +7,7 @@ from urllib.parse import urlsplit
 
 import jwt
 from oauthenticator.generic import GenericOAuthenticator
-from oauthenticator.oauth2 import OAuthLoginHandler, _deserialize_state, _serialize_state
+from oauthenticator.oauth2 import OAuthLoginHandler, OAuthLogoutHandler, _deserialize_state, _serialize_state
 from tornado.httpclient import HTTPClientError
 from tornado.simple_httpclient import SimpleAsyncHTTPClient
 from tornado.web import HTTPError
@@ -94,13 +95,72 @@ def log_request(handler):
     )
 
 
+class LabLogoutHandler(OAuthLogoutHandler):
+    async def _shutdown_servers(self, user):
+        # Hub skips pending spawners and can return before a slow stop finishes.
+        try:
+            async with asyncio.timeout(150):
+                while (server := user.spawners.get("")) and server.pending:
+                    await asyncio.sleep(0.25)
+            await super()._shutdown_servers(user)
+            async with asyncio.timeout(30):
+                while (server := user.spawners.get("")) and server.active:
+                    await asyncio.sleep(0.25)
+        except TimeoutError:
+            self._backend_logout_cleanup(user.name)
+            raise HTTPError(503, "Lab shutdown incomplete") from None
+
+
+def configure_lab(c):
+    prefix = os.environ["SYNAPSE_LAB_PREFIX"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", prefix):
+        raise ValueError("Invalid Compose project")
+
+    def prepare_home(spawner):
+        match = re.fullmatch(r"u_([0-9a-f]{32})", spawner.user.name)
+        if not match:
+            raise HTTPError(403, "Invalid Lab identity")
+        volume = f"{prefix}-lab-home-{match[1]}"
+        spawner.volumes = {volume: "/home/lab"}
+
+    PortalAuthenticator.logout_handler = LabLogoutHandler
+    c.JupyterHub.spawner_class = "dockerspawner.DockerSpawner"
+    c.JupyterHub.hub_bind_url = "http://0.0.0.0:8081"
+    c.JupyterHub.hub_connect_url = "http://hub:8081"
+    c.JupyterHub.concurrent_spawn_limit = 2
+    c.JupyterHub.cleanup_servers = True
+    c.Spawner.pre_spawn_hook = prepare_home
+    c.Spawner.default_url = "/lab"
+    c.Spawner.start_timeout = 90
+    c.Spawner.http_timeout = 30
+    c.DockerSpawner.image = os.environ["SYNAPSE_LAB_IMAGE"]
+    c.DockerSpawner.pull_policy = "never"
+    c.DockerSpawner.network_name = os.environ["SYNAPSE_LAB_NETWORK"]
+    c.DockerSpawner.use_internal_ip = True
+    c.DockerSpawner.name_template = prefix + "-lab-{username}"
+    c.DockerSpawner.remove = True
+    c.DockerSpawner.mem_limit = "1G"
+    c.DockerSpawner.cpu_limit = 1
+    c.DockerSpawner.extra_create_kwargs = {
+        "labels": {"synapse.lab.project": prefix},
+    }
+    c.DockerSpawner.extra_host_config = {
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges"],
+        "pids_limit": 256,
+    }
+
+
 c = get_config()  # noqa: F821
 c.JupyterHub.authenticator_class = PortalAuthenticator
 c.JupyterHub.bind_url = "http://0.0.0.0:8000"
 c.JupyterHub.default_url = "/hub/home"
 c.JupyterHub.tornado_settings = {"log_function": log_request}
 c.JupyterHub.shutdown_on_logout = True
-c.Spawner.pre_spawn_hook = reject_spawn
+if os.environ.get("SYNAPSE_LAB_ENABLED") == "1":
+    configure_lab(c)
+else:
+    c.Spawner.pre_spawn_hook = reject_spawn
 
 c.PortalAuthenticator.client_id = "jupyterhub"
 c.PortalAuthenticator.client_secret = os.environ["JUPYTERHUB_CLIENT_SECRET"]

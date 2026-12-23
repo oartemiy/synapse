@@ -34,7 +34,61 @@ docker compose --env-file deployments/.env -f deployments/compose.yaml up --buil
 - Портал. Повторный запрос к `/api/me` со старой cookie должен получить 401.
 - JupyterHub. Повторное открытие `/hub/home` в том же браузере должно привести к форме входа портала.
 - Прямой выход из Hub завершает сессию Hub. Пока сессия портала действует, следующая попытка входа в Hub снова проходит через SSO.
-- Эта цепочка требует, чтобы браузер дошёл до Hub. Выход из остальных браузеров и OIDC Back-Channel Logout выходят за пределы стенда. Демонстрация заканчивается на Hub Home, запуск notebook-серверов отключён.
+- Эта цепочка требует, чтобы браузер дошёл до Hub. Выход из остальных браузеров и OIDC Back-Channel Logout выходят за пределы стенда. В базовой конфигурации демонстрация заканчивается на Hub Home, запуск notebook-серверов отключён.
+
+### Личный JupyterLab по ФТ-11
+
+Базовый Compose ограничивает демонстрацию страницей Hub Home. Для выполнения Python подключите `deployments/compose.lab.yaml`. Используйте отдельный локальный Docker Engine или Docker Desktop с Linux-контейнерами, свободными 8080 и 8000 и доверенными участниками. **Hub получает управление Docker через socket**, включая возможность монтирования данных хоста. Установка `:ro` этого не устраняет. Не открывайте такой стенд в интернет. У серверов общий браузерный origin, для недоверенных пользователей нужны изолированная инфраструктура и отдельные домены с HTTPS.
+
+Из корня чистой копии в одной оболочке создайте новый проект. Сохраните путь к временному каталогу и имя проекта для повторного запуска. Команды не используют рабочий deployments/.env.
+
+```sh
+export SYNAPSE_DEMO_COMPOSE_PROJECT="ft11-$(openssl rand -hex 6)"
+demo="$(mktemp -d)"
+export SYNAPSE_DEMO_ENV_FILE="$demo/demo.env"
+(umask 077
+ for key in POSTGRES_PASSWORD JUPYTERHUB_CLIENT_SECRET MINIO_ROOT_PASSWORD SYNAPSE_MINIO_SECRET_KEY
+ do
+   printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
+ done > "$SYNAPSE_DEMO_ENV_FILE")
+lab_compose() {
+  docker compose -p "$SYNAPSE_DEMO_COMPOSE_PROJECT" --env-file "$SYNAPSE_DEMO_ENV_FILE" \
+    -f deployments/compose.yaml -f deployments/compose.lab.yaml "$@"
+}
+lab_compose build portal minio hub lab
+lab_compose up -d --no-build --wait
+```
+
+Если сокет находится в другом месте, задайте DOCKER_SOCKET_PATH в файле окружения до запуска. Compose выводит префикс контейнеров, имя сети и тег образа из -p. Отдельный профиль build-only позволяет собрать lab без статического запуска. Hub 5.4.3 с oauthenticator 17.3.0 использует DockerSpawner 14.0.0. Личный образ содержит Python 3.12.11, Hub 5.4.3, JupyterLab 4.4.5, Jupyter Server 2.16.0 и ipykernel 6.30.1. Лимит на участника составляет 1 CPU, 1 ГиБ и 256 процессов. Квоты диска нет.
+
+1. В двух независимых браузерах зарегистрируйтесь на [портале](http://portal.localhost:8080/), создайте проект и примите приглашение по инструкции выше. Владелец создаёт страницу через **Create page**. Вставьте в Text следующую строку и сохраните.
+
+   ```markdown
+   [Открыть опыт](http://hub.localhost:8000/hub/user-redirect/lab/tree/experiment-v1.ipynb)
+   ```
+
+2. В каждой сессии откройте ссылку со страницы. Проверьте имя на [Hub Home](http://hub.localhost:8000/hub/home). В Lab измените measurement, выполните ячейку Shift+Enter и сохраните ноутбук через File → Save Notebook. Другой участник получает собственный файл. Повторный переход открывает ту же копию. Исходник в образе доступен всей группе, поэтому не помещайте в него закрытые данные. Отзыв членства закрывает страницу, личная копия и общий шаблон остаются доступны.
+3. Сохраните работу перед выходом. **Stop My Server** на Home или выход из Hub останавливает сервер, память ядра теряется. Выход из Synapse требует доставки перехода до Hub. При разрыве откройте [выход из Hub](http://hub.localhost:8000/hub/logout) после восстановления и проверьте оба сервиса до смены аккаунта. Остановка действует во всех вкладках данного пользователя.
+4. Для пересоздания остановите личные серверы, выполните `lab_compose down`, затем `lab_compose up -d --no-build --wait` с прежними -p и env. Сохраняйте для резервной копии остановленные тома БД, Hub, хранилищ и `<проект>-lab-home-<sub>`. Для отката после down используйте только compose.yaml с теми же -p и env и `up --build -d --wait`. Схема БД не меняется.
+
+**Автопроверка** подставляет отсутствующий образ Lab для имитации ошибки запуска, останавливает серверы и пересоздаёт весь тестовый проект с сохранением томов. Запускайте только на созданном выше изолированном стенде. Для установленного Chrome задайте `export SYNAPSE_BROWSER_CHANNEL=chrome` вместо установки Chromium.
+
+```sh
+npm install --prefix "$demo" playwright@1.56.1
+"$demo/node_modules/.bin/playwright" install chromium
+export NODE_PATH="$demo/node_modules"
+node scripts/browser-check.cjs
+node scripts/jupyter-browser-check.cjs
+```
+
+После испытаний просмотрите динамические ресурсы. Compose не управляет ими. Проверяйте точное имя проекта, метку контейнера и sub тестовых учётных записей перед удалением.
+
+```sh
+docker ps -a --filter "label=synapse.lab.project=$SYNAPSE_DEMO_COMPOSE_PROJECT"
+docker volume ls --filter "name=^${SYNAPSE_DEMO_COMPOSE_PROJECT}-lab-home-[0-9a-f]{32}$"
+```
+
+Остановите оставшиеся тестовые контейнеры через `docker stop <ID>`. Для окончательного удаления только временного проекта после проверки имени используйте `lab_compose down -v` и `docker volume rm <точное-имя-тестового-home>` отдельно для каждой ненужной копии. Не применяйте эти команды при проверке сохранности. [Протокол проверки](docs/ft11-jupyter-checks.md).
 
 ### Обновление существующего стенда
 

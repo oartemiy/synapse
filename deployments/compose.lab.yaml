@@ -1,0 +1,27 @@
+services:
+  hub:
+    build:
+      args:
+        WITH_LAB: "1"
+    environment:
+      SYNAPSE_LAB_ENABLED: "1"
+      SYNAPSE_LAB_PREFIX: ${COMPOSE_PROJECT_NAME}
+      SYNAPSE_LAB_NETWORK: ${COMPOSE_PROJECT_NAME}_lab
+      SYNAPSE_LAB_IMAGE: ${SYNAPSE_LAB_IMAGE:-${COMPOSE_PROJECT_NAME}-lab:1}
+    networks: [default, lab]
+    volumes:
+      - type: bind
+        source: ${DOCKER_SOCKET_PATH:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+    stop_grace_period: 60s
+  lab:
+    profiles: [build-only]
+    image: ${COMPOSE_PROJECT_NAME}-lab:1
+    build:
+      context: .
+      dockerfile: Dockerfile.lab
+networks:
+  lab:
+    internal: true

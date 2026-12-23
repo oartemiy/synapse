@@ -1,0 +1,10 @@
+FROM python:3.12.11-slim-bookworm
+RUN python -m pip install --no-cache-dir jupyterhub==5.4.3 jupyterlab==4.4.5 \
+    jupyter-server==2.16.0 ipykernel==6.30.1 && python -m pip check && \
+    jupyter kernelspec list --json | python -c 'import json,sys; assert "python3" in json.load(sys.stdin)["kernelspecs"]'
+RUN groupadd -g 1000 lab && useradd -m -u 1000 -g lab lab && chmod 0700 /home/lab
+COPY notebooks/experiment-v1.ipynb start-lab.py /opt/synapse/
+ENV HOME=/home/lab
+WORKDIR /home/lab
+USER 1000:1000
+CMD ["python", "-I", "/opt/synapse/start-lab.py"]

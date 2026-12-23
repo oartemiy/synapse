@@ -1,2 +1,4 @@
 *
 !jupyterhub_config.py
+!start-lab.py
+!notebooks/experiment-v1.ipynb

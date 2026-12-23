@@ -1,3 +1,5 @@
 FROM jupyterhub/jupyterhub:5.4.3
 RUN python3 -m pip install --no-cache-dir oauthenticator==17.3.0 PyJWT[crypto]==2.10.1
+ARG WITH_LAB=0
+RUN if [ "$WITH_LAB" = 1 ]; then python3 -m pip install --no-cache-dir dockerspawner==14.0.0 && python3 -m pip check; fi
 COPY jupyterhub_config.py /etc/jupyterhub/jupyterhub_config.py
