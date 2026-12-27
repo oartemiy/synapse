@@ -16,6 +16,7 @@ import (
 	"github.com/oartemiy/synapse/internal/app"
 	"github.com/oartemiy/synapse/internal/config"
 	"github.com/oartemiy/synapse/internal/database"
+	"github.com/oartemiy/synapse/internal/gitlab"
 	"github.com/oartemiy/synapse/internal/identity"
 	identitypostgres "github.com/oartemiy/synapse/internal/identity/postgres"
 	"github.com/oartemiy/synapse/internal/projects"
@@ -82,8 +83,19 @@ func runPortal(ctx, startup context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return fmt.Errorf("configure OIDC provider: %w", err)
 	}
+	var gl *gitlab.Service
+	if cfg.GitLabURL != "" {
+		gl, err = gitlab.New(pool, cfg.GitLabURL, cfg.Issuer)
+		if err != nil {
+			return err
+		}
+		worker, cancelWorker := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); gl.Run(worker) }()
+		defer func() { cancelWorker(); <-done }()
+	}
 	server := &http.Server{
-		Addr: cfg.Listen, Handler: app.NewHandler(cfg, ids, projectService, oidc),
+		Addr: cfg.Listen, Handler: app.NewHandler(cfg, ids, projectService, oidc, gl),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}

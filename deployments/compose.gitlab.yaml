@@ -1,0 +1,60 @@
+services:
+  portal:
+    environment:
+      SYNAPSE_GITLAB_URL: http://gitlab.localhost:8929
+      SYNAPSE_GITLAB_OPERATOR_ID: ${SYNAPSE_GITLAB_OPERATOR_ID:-1}
+      SYNAPSE_GITLAB_NAMESPACE_ID: ${SYNAPSE_GITLAB_NAMESPACE_ID:-}
+      SYNAPSE_GITLAB_TOKEN: ${SYNAPSE_GITLAB_TOKEN:-}
+      SYNAPSE_GITLAB_HOOK_KEY: ${SYNAPSE_GITLAB_HOOK_KEY:?}
+      GITLAB_CLIENT_SECRET: ${GITLAB_CLIENT_SECRET:?}
+      SYNAPSE_OIDC_CLIENTS: >-
+        [{"id":"jupyterhub","secret_env":"JUPYTERHUB_CLIENT_SECRET","redirect_uris":["http://hub.localhost:8000/hub/oauth_callback"]},
+         {"id":"gitlab","secret_env":"GITLAB_CLIENT_SECRET","redirect_uris":["http://gitlab.localhost:8929/users/auth/openid_connect/callback"]},
+         {"id":"synapse-local-mcp","mcp":true,"redirect_uris":["http://127.0.0.1:8765/callback"]}]
+  hub:
+    environment:
+      SYNAPSE_GITLAB_LOGOUT: "1"
+  gitlab:
+    image: gitlab/gitlab-ce:19.7.0-ce.0
+    hostname: gitlab.localhost
+    shm_size: 256m
+    ports: ["127.0.0.1:8929:8929"]
+    networks:
+      default:
+        aliases: [gitlab.localhost]
+    environment:
+      GITLAB_CLIENT_SECRET: ${GITLAB_CLIENT_SECRET:?}
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://gitlab.localhost:8929'
+        prometheus_monitoring['enable'] = false
+        puma['worker_processes'] = 0
+        sidekiq['concurrency'] = 5
+        postgresql['shared_buffers'] = '128MB'
+        gitlab_rails['gitlab_signup_enabled'] = false
+        gitlab_rails['gitlab_email_enabled'] = false
+        gitlab_rails['omniauth_enabled'] = true
+        gitlab_rails['omniauth_allow_single_sign_on'] = []
+        gitlab_rails['omniauth_block_auto_created_users'] = true
+        gitlab_rails['omniauth_auto_link_user'] = []
+        gitlab_rails['omniauth_providers'] = [{
+          name: 'openid_connect', label: 'Synapse',
+          args: { name: 'openid_connect', scope: ['openid','profile','email'],
+            response_type: 'code', issuer: 'http://portal.localhost:8080',
+            discovery: false, client_auth_method: 'query', uid_field: 'sub', pkce: true,
+            client_options: {scheme: 'http', host: 'portal.localhost', port: 8080,
+              authorization_endpoint: 'http://portal.localhost:8080/authorize',
+              token_endpoint: 'http://portal.localhost:8080/oauth/token',
+              userinfo_endpoint: 'http://portal.localhost:8080/userinfo',
+              jwks_uri: 'http://portal.localhost:8080/keys', identifier: 'gitlab', secret: ENV.fetch('GITLAB_CLIENT_SECRET'),
+              redirect_uri: 'http://gitlab.localhost:8929/users/auth/openid_connect/callback'} }
+        }]
+        nginx['custom_gitlab_server_config'] = 'include /etc/synapse/logout.conf;'
+    volumes:
+      - gitlab-config:/etc/gitlab
+      - gitlab-logs:/var/log/gitlab
+      - gitlab-data:/var/opt/gitlab
+      - ./gitlab:/etc/synapse:ro
+volumes:
+  gitlab-config:
+  gitlab-logs:
+  gitlab-data:

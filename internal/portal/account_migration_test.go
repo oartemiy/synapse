@@ -20,6 +20,7 @@ import (
 )
 
 func TestAccountMigration(t *testing.T) {
+	t.Run("schema-6", func(t *testing.T) { testAccountMigration(t, 6) })
 	t.Run("schema-5", func(t *testing.T) { testAccountMigration(t, 5) })
 	for _, version := range []int{7, 8} {
 		t.Run(fmt.Sprintf("legacy-%d", version), func(t *testing.T) { testAccountMigration(t, version) })
@@ -29,23 +30,20 @@ func TestAccountMigration(t *testing.T) {
 func testAccountMigration(t *testing.T, version int) {
 	ctx := t.Context()
 	pool := isolatedTestPool(t)
-	if version == 5 {
+	{
 		conn := stdlib.OpenDB(*pool.Config().ConnConfig)
 		provider, err := goose.NewProvider(goose.DialectPostgres, conn, os.DirFS("../database/migrations"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := provider.UpTo(ctx, 5); err != nil {
+		if _, err := provider.UpTo(ctx, int64(min(version, 6))); err != nil {
 			t.Fatal(err)
 		}
 		if err := conn.Close(); err != nil {
 			t.Fatal(err)
 		}
-	} else {
-		// Prepare data using current queries before reconstructing the legacy schema.
-		if err := database.Migrate(ctx, pool); err != nil {
-			t.Fatal(err)
-		}
+	}
+	if version > 6 {
 		if _, err := pool.Exec(ctx, `INSERT INTO goose_db_version (version_id,is_applied) SELECT generate_series(7,$1::int),true`, version); err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +104,7 @@ func testAccountMigration(t *testing.T, version int) {
 	assertSubject(adminBrowser, adminToken, formerAdmin)
 	assertSubject(memberBrowser, memberToken, formerMember)
 
-	if version == 5 {
+	if version <= 6 {
 		if err := before.service.SetArtifactPermission(ctx, formerMember.Principal(), project.ID, artifact.ID, formerAdmin.ID, acl.View); err != nil {
 			t.Fatal(err)
 		}
@@ -130,13 +128,16 @@ func testAccountMigration(t *testing.T, version int) {
 	tables := []string{"users", "sessions", "oidc_keys", "oidc_requests", "oidc_access_tokens", "projects",
 		"project_memberships", "project_invitations", "pages", "project_storage_connections", "artifacts", "artifact_versions", "page_artifacts",
 		"project_publications", "publication_pages", "publication_files"}
-	if version == 5 {
+	if version <= 6 {
 		tables = append(tables, "comments", "project_events", "artifact_permissions")
 	}
 	digest := func(pool *pgxpool.Pool, table string) string {
 		t.Helper()
 		query := "SELECT md5(COALESCE(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r))::text, '[]')) FROM " + pgx.Identifier{table}.Sanitize() + " r"
-		if table == "artifacts" && version != 5 {
+		if table == "project_events" {
+			query = "SELECT md5(jsonb_agg(to_jsonb(r) - ARRAY['gitlab_id','gitlab_actor','gitlab_ref','delivery'] ORDER BY seq)::text) FROM project_events r"
+		}
+		if table == "artifacts" && version > 6 {
 			query = "SELECT md5(jsonb_agg(to_jsonb(r) ORDER BY id)::text) FROM (SELECT id, project_id, created_at FROM artifacts) r"
 		}
 		var result string
@@ -150,7 +151,7 @@ func testAccountMigration(t *testing.T, version int) {
 		snapshots[table] = digest(pool, table)
 	}
 
-	if version != 5 {
+	if version > 6 {
 		upgrade, err := os.ReadFile("../../scripts/upgrade-schema.sql")
 		if err != nil {
 			t.Fatal(err)
@@ -170,12 +171,12 @@ func testAccountMigration(t *testing.T, version int) {
 		t.Fatal(err)
 	}
 	var upgraded bool
-	if err := restarted.QueryRow(ctx, `SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 6
+	if err := restarted.QueryRow(ctx, `SELECT to_regclass('user_roles') IS NULL AND max(version_id) = 9 AND to_regclass('gitlab_repositories') IS NOT NULL
         AND to_regclass('pages_content_search_idx') IS NOT NULL
         AND NOT EXISTS (SELECT FROM guest_links)
         AND EXISTS (SELECT FROM comments) = $1 AND EXISTS (SELECT FROM project_events) = $1
-        FROM goose_db_version`, version == 5).Scan(&upgraded); err != nil || !upgraded {
-		t.Fatalf("expected schema version 6 without user_roles: %v", err)
+        FROM goose_db_version`, version <= 6).Scan(&upgraded); err != nil || !upgraded {
+		t.Fatalf("expected schema version 9 without user_roles: %v", err)
 	}
 	for _, table := range tables {
 		if digest(restarted, table) != snapshots[table] {

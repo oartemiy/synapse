@@ -87,6 +87,9 @@ func (p *handler) logout(w http.ResponseWriter, r *http.Request) {
 	p.setCookie(w, "session", "", -1)
 	p.setCookie(w, "browser", "", -1)
 	target := "/login"
+	if p.gitlab != nil {
+		p.startLogout(w)
+	}
 	if p.cfg.HubLogout != "" {
 		target = p.cfg.HubLogout
 	}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/oartemiy/synapse/internal/gitlab"
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/projects"
 )
@@ -60,6 +61,8 @@ type projectsView struct {
 }
 
 type projectView struct {
+	GitLab     bool
+	Repository *gitlab.Status
 	projects.ProjectPages
 	CSRF    string
 	Invited bool

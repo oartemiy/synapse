@@ -52,13 +52,16 @@ func NewWithRepository(ctx context.Context, repository Repository, cfg config.Co
 		options = append(options, op.WithAllowInsecure())
 	}
 	scopes := []string{oidc.ScopeOpenID, oidc.ScopeProfile}
+	if _, ok := store.clients["gitlab"]; ok {
+		scopes = append(scopes, oidc.ScopeEmail)
+	}
 	if store.mcpResource != "" {
 		scopes = append(scopes, config.MCPScopes()...)
 	}
 	p, err := op.NewProvider(&op.Config{
 		CryptoKey: cryptoKey, CryptoKeyId: store.signing.ID(), CodeMethodS256: true,
 		AuthMethodPost: true, SupportedScopes: scopes,
-		SupportedClaims:          []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "preferred_username"},
+		SupportedClaims:          []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "amr", "preferred_username", "name", "email"},
 		DefaultLogoutRedirectURI: "/",
 	}, store, op.StaticIssuer(cfg.Issuer), options...)
 	if err != nil {

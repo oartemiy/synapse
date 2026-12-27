@@ -58,3 +58,20 @@ func TestValidateAuthRequestUnsupportedParameters(t *testing.T) {
 		})
 	}
 }
+
+func TestGitLabRegistration(t *testing.T) {
+	registration := config.Client{ID: "gitlab", Secret: "confidential"}
+	req := oidc.AuthRequest{Scopes: oidc.SpaceDelimitedArray{oidc.ScopeOpenID, oidc.ScopeEmail}}
+	if validateAuthRequest(&req, registration, "", "") == nil {
+		t.Fatal("GitLab without PKCE accepted")
+	}
+	req.CodeChallengeMethod = oidc.CodeChallengeMethodS256
+	req.CodeChallenge = oidc.NewSHACodeChallenge("verifier")
+	if err := validateAuthRequest(&req, registration, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	registration.ID = "jupyterhub"
+	if validateAuthRequest(&req, registration, "", "") == nil {
+		t.Fatal("email scope leaked to Hub")
+	}
+}

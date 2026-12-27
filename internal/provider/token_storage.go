@@ -56,6 +56,13 @@ func (s *storage) SetUserinfoFromToken(ctx context.Context, info *oidc.UserInfo,
 	info.Subject = token.User.ID
 	if slices.Contains(token.Scopes, oidc.ScopeProfile) {
 		info.PreferredUsername = token.User.Username
+		if token.ClientID == "gitlab" {
+			info.Name = token.User.Username
+			info.PreferredUsername = "s_" + subject
+		}
+	}
+	if token.ClientID == "gitlab" && slices.Contains(token.Scopes, oidc.ScopeEmail) {
+		info.Email = "s_" + subject + "@synapse.example.org"
 	}
 	return nil
 }

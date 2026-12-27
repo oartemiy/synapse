@@ -76,12 +76,12 @@ WITH me AS (
     LEFT JOIN project_memberships m ON (m.project_id, m.user_id) = (p.id, $1)
     WHERE p.id = $2 AND (p.owner_id = $1 OR m.role IN ('viewer','editor'))
 ), visible AS MATERIALIZED (
-    SELECT e.project_id, e.seq, e.event_id, e.recorded_at, e.kind, e.actor_id, e.page_id, e.revision, e.artifact_id, e.version_number, e.publication_id, e.subject_user_id, e.rule_before, e.rule_after, e.role_before, e.role_after
+    SELECT e.project_id, e.seq, e.event_id, e.recorded_at, e.kind, e.actor_id, e.page_id, e.revision, e.artifact_id, e.version_number, e.publication_id, e.subject_user_id, e.rule_before, e.rule_after, e.role_before, e.role_after, e.gitlab_id, e.gitlab_actor, e.gitlab_ref, e.delivery
     FROM project_events e
     JOIN me ON me.id = e.project_id
     WHERE e.project_id = $2 AND e.seq <= $3
         AND CASE
-            WHEN e.kind IN ('page.created','page.updated','publication.created','publication.revoked') THEN true
+            WHEN e.kind IN ('gitlab.push','page.created','page.updated','publication.created','publication.revoked') THEN true
             WHEN e.kind IN ('member.joined','member.role_changed','member.revoked') THEN me.owns
             WHEN e.kind IN ('permission.granted','permission.changed','permission.revoked','permission.reset','artifact.deleted')
                 THEN me.owns
@@ -103,10 +103,10 @@ WITH me AS (
 )
 SELECT v.event_id, v.actor_id, v.kind, v.recorded_at, v.page_id, v.revision, v.artifact_id, v.version_number,
     v.publication_id, v.subject_user_id, v.rule_before, v.rule_after, v.role_before, v.role_after,
-    f.deleted_at, COALESCE(ap.access, 'inherit')::text AS file_rule, author.username AS actor_name, COALESCE(recipient.username, '')::text AS subject_name,
+    f.deleted_at, COALESCE(ap.access, 'inherit')::text AS file_rule, COALESCE(author.username,'GitLab #'||v.gitlab_actor::text)::text AS actor_name, v.gitlab_id,v.gitlab_ref, COALESCE(recipient.username, '')::text AS subject_name,
     COALESCE(pg.title, '')::text AS page_title, COALESCE(NULLIF(f.display_name,''), latest.filename, '')::text AS file_label
 FROM visible v
-JOIN users author ON author.id = v.actor_id
+LEFT JOIN users author ON author.id = v.actor_id
 LEFT JOIN users recipient ON recipient.id = v.subject_user_id
 LEFT JOIN pages pg ON (pg.project_id, pg.id) = (v.project_id, v.page_id)
 LEFT JOIN artifacts f ON (f.project_id, f.id) = (v.project_id, v.artifact_id)
@@ -145,6 +145,8 @@ type ListProjectEventsRow struct {
 	DeletedAt     pgtype.Timestamptz
 	FileRule      string
 	ActorName     string
+	GitlabID      pgtype.Int8
+	GitlabRef     pgtype.Text
 	SubjectName   string
 	PageTitle     string
 	FileLabel     string
@@ -182,6 +184,8 @@ func (q *Queries) ListProjectEvents(ctx context.Context, arg ListProjectEventsPa
 			&i.DeletedAt,
 			&i.FileRule,
 			&i.ActorName,
+			&i.GitlabID,
+			&i.GitlabRef,
 			&i.SubjectName,
 			&i.PageTitle,
 			&i.FileLabel,

@@ -65,8 +65,8 @@ func TestSchemaMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 6 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 || applied[2].Source.Version != 3 || applied[3].Source.Version != 4 || applied[4].Source.Version != 5 || applied[5].Source.Version != 6 {
-		t.Fatalf("expected baseline, permissions, activity, comments, search and guest link migrations, applied %v", applied)
+	if len(applied) != 7 || applied[6].Source.Version != 9 || applied[0].Source.Version != 1 || applied[1].Source.Version != 2 || applied[2].Source.Version != 3 || applied[3].Source.Version != 4 || applied[4].Source.Version != 5 || applied[5].Source.Version != 6 {
+		t.Fatalf("expected baseline, permissions, activity, comments, search guest link and GitLab migrations, applied %v", applied)
 	}
 	assertGeneratedIdentity()
 
@@ -147,7 +147,7 @@ func TestSchemaMigrations(t *testing.T) {
         AND to_regclass('versions_filename_search_idx') IS NOT NULL AND EXISTS (SELECT FROM comments WHERE body='note')`).Scan(&intact); err != nil || !intact {
 		t.Fatalf("missing search indexes or existing comment: %v", err)
 	}
-	if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 6 {
+	if applied, err := provider.Up(ctx); err != nil || len(applied) != 2 || applied[0].Source.Version != 6 || applied[1].Source.Version != 9 {
 		t.Fatalf("upgrade from 5: %v %v", applied, err)
 	}
 	if _, err := conn.ExecContext(ctx, `INSERT INTO guest_links (project_id,page_id,source_revision,title,content,created_by,request_id,secret_hash,expires_at)
@@ -161,7 +161,7 @@ func TestSchemaMigrations(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, "DELETE FROM guest_links"); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := provider.Up(ctx); err != nil || len(applied) != 0 {
+	if applied, err := provider.Up(ctx); err != nil || len(applied) != 1 || applied[0].Source.Version != 9 {
 		t.Fatalf("repeat 6: %v %v", applied, err)
 	}
 	if _, err := provider.DownTo(ctx, 4); err != nil {

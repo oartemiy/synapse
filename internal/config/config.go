@@ -30,6 +30,7 @@ type Client struct {
 }
 
 type Config struct {
+	GitLabURL  string
 	Issuer     string
 	Listen     string
 	HubURL     string
@@ -49,7 +50,7 @@ func (c Config) MCPResource() string {
 
 func Load() (Config, error) {
 	c := Config{
-		Issuer: os.Getenv("SYNAPSE_ISSUER"), Listen: env("SYNAPSE_LISTEN", ":8080"),
+		GitLabURL: os.Getenv("SYNAPSE_GITLAB_URL"), Issuer: os.Getenv("SYNAPSE_ISSUER"), Listen: env("SYNAPSE_LISTEN", ":8080"),
 		HubURL:    os.Getenv("SYNAPSE_HUB_URL"),
 		HubLogout: os.Getenv("SYNAPSE_HUB_LOGOUT_URL"),
 	}
@@ -82,6 +83,16 @@ func Load() (Config, error) {
 			client.Secret = os.Getenv(client.SecretEnv)
 			if len(client.Secret) < 32 {
 				return c, fmt.Errorf("set %s to a client secret of at least 32 bytes", client.SecretEnv)
+			}
+		}
+	}
+	if c.GitLabURL != "" {
+		if !validURL(c.GitLabURL, true) || !seen["gitlab"] || c.HubLogout == "" {
+			return c, errors.New("invalid GitLab configuration")
+		}
+		for _, cl := range c.Clients {
+			if cl.ID == "gitlab" && (cl.Secret == "" || cl.MCP || len(cl.RedirectURIs) != 1 || cl.RedirectURIs[0] != c.GitLabURL+"/users/auth/openid_connect/callback") {
+				return c, errors.New("invalid GitLab registration")
 			}
 		}
 	}

@@ -48,6 +48,20 @@
 {{if .CanManageGuestLinks}}<p><a href="/projects/{{.Project.ID}}/guest-links">Manage guest links</a></p>{{end}}
 {{if .CanRevokePublication}}<p><a href="/projects/{{.Project.ID}}/publications">Manage publications</a></p>{{end}}
 <section>
+{{if .GitLab}}
+<h2>GitLab</h2>
+{{if .Repository}}
+<p><a href="{{.Repository.Link}}">Open GitLab repository</a></p>
+<p>Paste into a project page: <code>[GitLab]({{.Repository.Link}})</code></p>
+<p>{{if .Repository.Ready}}Synchronized{{else}}Pending · GitLab access may still be active{{end}} {{.Repository.Problem}}</p>
+{{if .Repository.Revoking}}<p>Pending revocation: {{.Repository.Revoking}}</p>{{end}}
+{{if .Repository.CheckedAt}}<p>Last check: {{.Repository.CheckedAt}}</p>{{end}}
+{{end}}
+{{if .CanInvite}}<form method="post" action="/projects/{{.Project.ID}}/gitlab">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<button>{{if .Repository}}Retry synchronization{{else}}Create private repository{{end}}</button>
+</form>{{end}}
+{{end}}
 <h2>Pages</h2>
 {{if .CanEdit}}<p><a href="/projects/{{.Project.ID}}/pages/new">Create page</a></p>{{end}}
 {{if .Pages}}

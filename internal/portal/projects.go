@@ -45,9 +45,18 @@ func (p *handler) projectPage(w http.ResponseWriter, r *http.Request) {
 		projectError(w, err)
 		return
 	}
-	page(w, http.StatusOK, "project", projectView{
+	view := projectView{
 		CSRF: p.browser(w, r), ProjectPages: listing, Invited: r.URL.Query().Get("invited") == "1",
-	})
+	}
+	if p.gitlab != nil {
+		view.GitLab = true
+		view.Repository, err = p.gitlab.Status(r.Context(), listing.ID, listing.CanInvite)
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
+	}
+	page(w, http.StatusOK, "project", view)
 }
 
 func (p *handler) createProject(w http.ResponseWriter, r *http.Request) {

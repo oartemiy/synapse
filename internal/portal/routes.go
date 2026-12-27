@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/oartemiy/synapse/internal/config"
+	"github.com/oartemiy/synapse/internal/gitlab"
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/projects"
 	"github.com/oartemiy/synapse/internal/provider"
@@ -35,13 +36,23 @@ func IsPageFormRoute(pattern string) bool {
 func Register(
 	mux *http.ServeMux, mount func(string, http.Handler),
 	cfg config.Config, ids *identity.Service,
-	projectService *projects.Service, oidc browserAuthorization,
+	projectService *projects.Service, oidc browserAuthorization, integrations ...*gitlab.Service,
 ) {
 	p := &handler{
 		cfg: cfg, ids: ids, projects: projectService,
 		oidc: oidc, secure: strings.HasPrefix(cfg.Issuer, "https://"), artifactWrites: make(chan struct{}, 4),
 	}
 	routes := portalRoutes{handler: p, mux: mux, mount: mount}
+	if len(integrations) > 0 && integrations[0] != nil {
+		p.gitlab = integrations[0]
+		routes.handle("GET /projects/{project}/gitlab", p.openRepository)
+		routes.handle("POST /projects/{project}/gitlab", p.requestRepository)
+		routes.handle("POST /api/projects/{project}/gitlab", p.requestRepository)
+		routes.handle("POST /api/projects/{project}/gitlab/retry", p.requestRepository)
+		routes.handle("GET /api/projects/{project}/gitlab", p.repositoryStatus)
+		routes.handle("GET /logout/continue", p.continueLogout)
+		mux.HandleFunc("POST /hooks/gitlab/{binding}", p.gitlab.Push)
+	}
 	routes.accountRoutes()
 	routes.projectRoutes()
 	routes.pageRoutes()

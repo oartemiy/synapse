@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -64,6 +65,8 @@ func (r *postgresRepository) ListProjectEvents(ctx context.Context, projectID, u
 				RecordedAt: row.RecordedAt.Time.UTC(), Rule: acl.FileAccess(row.FileRule), Deleted: row.DeletedAt.Valid,
 			}
 			switch {
+			case row.GitlabID.Valid:
+				items[i].Label = "GitLab #" + strconv.FormatInt(row.GitlabID.Int64, 10) + " " + row.GitlabRef.String
 			case row.PageID.Valid:
 				items[i].Label = row.PageTitle
 			case row.ArtifactID.Valid:

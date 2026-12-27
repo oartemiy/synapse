@@ -3,6 +3,7 @@ package acl
 type EventKind string
 
 const (
+	GitLabPush             EventKind = "gitlab.push"
 	PageCreated            EventKind = "page.created"
 	PageUpdated            EventKind = "page.updated"
 	ArtifactAdded          EventKind = "artifact.added"
@@ -25,7 +26,7 @@ func CanReadEvent(actor Principal, ownerID string, role ProjectRole, kind EventK
 	switch kind {
 	case PageCreated, PageUpdated:
 		return CanAccessProject(actor, ownerID, role, ReadPage)
-	case PublicationCreated, PublicationRevoked:
+	case GitLabPush, PublicationCreated, PublicationRevoked:
 		return CanAccessProject(actor, ownerID, role, ReadProject)
 	case MemberJoined, MemberRoleChanged, MemberRevoked:
 		return CanAccessProject(actor, ownerID, role, ManageProjectMembers)

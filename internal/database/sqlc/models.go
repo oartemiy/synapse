@@ -61,6 +61,35 @@ type Comment struct {
 	RequestID     pgtype.UUID
 }
 
+type GitlabPendingRevocation struct {
+	ProjectID pgtype.UUID
+	UserID    pgtype.UUID
+}
+
+type GitlabRepository struct {
+	ProjectID   pgtype.UUID
+	Binding     pgtype.UUID
+	Instance    string
+	Issuer      string
+	NamespaceID int64
+	RemoteID    pgtype.Int8
+	Attempted   bool
+	HookID      pgtype.Int8
+	Desired     int64
+	Applied     int64
+	NextAttempt pgtype.Timestamptz
+	CheckedAt   pgtype.Timestamptz
+	Problem     string
+	Failures    int32
+}
+
+type GitlabUser struct {
+	UserID   pgtype.UUID
+	Instance string
+	Issuer   string
+	RemoteID int64
+}
+
 type GuestLink struct {
 	ID             pgtype.UUID
 	ProjectID      pgtype.UUID
@@ -149,6 +178,10 @@ type ProjectEvent struct {
 	RuleAfter     pgtype.Text
 	RoleBefore    pgtype.Text
 	RoleAfter     pgtype.Text
+	GitlabID      pgtype.Int8
+	GitlabActor   pgtype.Int8
+	GitlabRef     pgtype.Text
+	Delivery      pgtype.Text
 }
 
 type ProjectInvitation struct {

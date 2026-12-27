@@ -135,10 +135,14 @@ async function execute(member) {
 }
 
 async function stop(member) {
+  const before = containers().length;
   await member.hub.goto(hubURL + '/hub/home');
   await member.hub.locator('#stop').click();
   await member.hub.locator('#start').waitFor({state: 'visible'});
   await until(() => member.sockets.at(-1).isClosed());
+  // The Hub button can reappear while Docker is still stopping the old server.
+  await member.lab.goto('about:blank');
+  await until(() => containers().length === before - 1);
 }
 
 async function logout(a, b) {

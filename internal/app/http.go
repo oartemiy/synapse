@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/oartemiy/synapse/internal/config"
+	"github.com/oartemiy/synapse/internal/gitlab"
 	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/portal"
 	"github.com/oartemiy/synapse/internal/projectmcp"
@@ -15,12 +16,12 @@ import (
 
 const defaultBodyLimit = 16 * 1024
 
-func NewHandler(cfg config.Config, accounts *identity.Service, projectService *projects.Service, oidc *provider.Provider) http.Handler {
+func NewHandler(cfg config.Config, accounts *identity.Service, projectService *projects.Service, oidc *provider.Provider, integrations ...*gitlab.Service) http.Handler {
 	mux := http.NewServeMux()
 	mount := func(pattern string, handler http.Handler) {
 		mux.Handle(pattern, http.MaxBytesHandler(handler, defaultBodyLimit))
 	}
-	portal.Register(mux, mount, cfg, accounts, projectService, oidc)
+	portal.Register(mux, mount, cfg, accounts, projectService, oidc, integrations...)
 	oidc.Register(mount)
 	projectmcp.Register(mount, cfg, projectService, mcpTokenVerifier(oidc), http.HandlerFunc(oidc.Discover))
 	return applyHTTPPolicy(cfg, mux)

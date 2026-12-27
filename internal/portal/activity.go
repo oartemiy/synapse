@@ -36,7 +36,7 @@ type activityEntry struct {
 }
 
 var activityActions = map[acl.EventKind]string{
-	acl.PageCreated: "created page", acl.PageUpdated: "updated page",
+	acl.GitLabPush: "pushed to", acl.PageCreated: "created page", acl.PageUpdated: "updated page",
 	acl.ArtifactAdded: "added file", acl.ArtifactVersionAdded: "uploaded a version of",
 	acl.ArtifactDetailsUpdated: "updated details of", acl.ArtifactDeleted: "deleted file",
 	acl.PermissionGranted: "set access to", acl.PermissionChanged: "changed access to",
@@ -56,6 +56,10 @@ func presentActivity(projectID string, item *projects.ActivityItem) activityEntr
 	}
 	obj := activityObject{Label: item.Label, Deleted: item.Deleted}
 	switch {
+	case item.Kind == acl.GitLabPush:
+		obj.Type, obj.ID = "repository", projectID
+		path := "/projects/" + projectID + "/gitlab"
+		obj.Href = &path
 	case item.PageID != "":
 		obj.Type, obj.ID = "page", item.PageID
 		path := projectPagePath(projectID, item.PageID)
