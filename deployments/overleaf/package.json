@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "ioredis": "5.11.1",
+    "openid-client": "6.9.1"
+  }
+}

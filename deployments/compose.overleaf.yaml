@@ -1,0 +1,76 @@
+services:
+  portal:
+    networks:
+      olweb:
+        aliases: [portal.localhost]
+    environment:
+      SYNAPSE_OVERLEAF_URL: http://overleaf.localhost:8081
+      OVERLEAF_CLIENT_SECRET: ${OVERLEAF_CLIENT_SECRET:?}
+      SYNAPSE_OIDC_CLIENTS: >-
+        [{"id":"jupyterhub","secret_env":"JUPYTERHUB_CLIENT_SECRET","redirect_uris":["http://hub.localhost:8000/hub/oauth_callback"]},
+         {"id":"overleaf","secret_env":"OVERLEAF_CLIENT_SECRET","redirect_uris":["http://overleaf.localhost:8081/auth/synapse/callback"]},
+         {"id":"synapse-local-mcp","mcp":true,"redirect_uris":["http://127.0.0.1:8765/callback"]}]
+  hub:
+    environment:
+      SYNAPSE_OVERLEAF_LOGOUT: "1"
+  olmongo:
+    image: mongo@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    command: ["mongod","--replSet","ol","--bind_ip_all","--wiredTigerCacheSizeGB","0.3"]
+    networks: [oldata]
+    volumes: [olmongo:/data/db]
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - 'try { if (rs.status().myState !== 1) quit(1) } catch(e) { if (e.code !== 94) throw e; rs.initiate({_id:"ol",members:[{_id:0,host:"olmongo:27017"}]}); quit(1) }'
+      interval: 10s
+      timeout: 8s
+      retries: 15
+  olredis:
+    image: redis@sha256:19f8c410eb398a34e767a57c9fd37cb9fb6e8c7b34439db8e8b856d861c10669
+    networks: [oldata]
+    command: ["redis-server","--appendonly","yes"]
+    volumes: [olredis:/data]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+      retries: 10
+  overleaf:
+    build: ./overleaf
+    platform: linux/amd64
+    networks: [oldata, olweb]
+    ports: ["127.0.0.1:8081:80"]
+    volumes: [overleaf:/var/lib/overleaf]
+    environment:
+      OVERLEAF_SITE_URL: http://overleaf.localhost:8081
+      OVERLEAF_MONGO_URL: mongodb://olmongo:27017/sharelatex?replicaSet=ol
+      OVERLEAF_REDIS_HOST: olredis
+      REDIS_HOST: olredis
+      OVERLEAF_SESSION_SECRET: ${OVERLEAF_SESSION_SECRET:?}
+      OVERLEAF_COOKIE_SESSION_LENGTH: "28800000"
+      OVERLEAF_INVITE_TOKEN_SECRET: ${OVERLEAF_INVITE_TOKEN_SECRET:?}
+      OVERLEAF_CLIENT_SECRET: ${OVERLEAF_CLIENT_SECRET:?}
+      SYNAPSE_ISSUER: http://portal.localhost:8080
+      OVERLEAF_APP_NAME: Synapse Overleaf CE
+      OVERLEAF_RIGHT_FOOTER: '[{"url":"/synapse-source.tar.gz","text":"Modified CE source (AGPLv3)"}]'
+      OVERLEAF_RESTRICT_INVITES_TO_EXISTING_ACCOUNTS: "true"
+      OVERLEAF_ALLOW_PUBLIC_ACCESS: "false"
+      OVERLEAF_ALLOW_ANONYMOUS_READ_AND_WRITE_SHARING: "false"
+    depends_on:
+      olmongo: {condition: service_healthy}
+      olredis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","curl","-fsS","http://127.0.0.1/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+networks:
+  olweb: {}
+  oldata:
+    internal: true
+volumes:
+  olmongo:
+  olredis:
+  overleaf:

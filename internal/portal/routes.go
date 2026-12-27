@@ -50,8 +50,13 @@ func Register(
 		routes.handle("POST /api/projects/{project}/gitlab", p.requestRepository)
 		routes.handle("POST /api/projects/{project}/gitlab/retry", p.requestRepository)
 		routes.handle("GET /api/projects/{project}/gitlab", p.repositoryStatus)
-		routes.handle("GET /logout/continue", p.continueLogout)
 		mux.HandleFunc("POST /hooks/gitlab/{binding}", p.gitlab.Push)
+	}
+	if p.gitlab != nil || cfg.OverleafURL != "" {
+		routes.handle("GET /logout/continue", p.continueLogout)
+	}
+	if p.gitlab != nil && cfg.OverleafURL != "" {
+		routes.handle("GET /logout/gitlab", p.finishGitLabLogout)
 	}
 	routes.accountRoutes()
 	routes.projectRoutes()

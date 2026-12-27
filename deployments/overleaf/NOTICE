@@ -1,0 +1,6 @@
+Synapse demonstration changes to Overleaf Community Edition, 2026-12-27.
+Licensed under GNU AGPL version 3. See overleaf/services/web/LICENSE in the source archive.
+This directory contains the inputs to docker build. The base image is pinned by digest.
+patch.py modifies web authentication, logout, collaborator changes, real-time session
+checks and nginx. The archive also includes the CE application sources from the image.
+No runtime bindings, environment files or generated secrets are needed to build.

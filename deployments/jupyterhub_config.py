@@ -174,4 +174,4 @@ c.PortalAuthenticator.enable_pkce = True
 c.PortalAuthenticator.http_request_kwargs = {"follow_redirects": False}
 c.PortalAuthenticator.allow_all = True
 c.PortalAuthenticator.auto_login = True
-c.PortalAuthenticator.logout_redirect_url = issuer + ("/logout/continue" if os.getenv("SYNAPSE_GITLAB_LOGOUT") == "1" else "/login")
+c.PortalAuthenticator.logout_redirect_url = issuer + ("/logout/continue" if "1" in (os.getenv("SYNAPSE_GITLAB_LOGOUT"), os.getenv("SYNAPSE_OVERLEAF_LOGOUT")) else "/login")

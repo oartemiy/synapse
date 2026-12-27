@@ -5,7 +5,7 @@ const {randomBytes} = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {chromium} = require('playwright');
 const {login,register} = require('./browser-auth.cjs');
-const {queryDatabase} = require('./browser-compose.cjs');
+const sso = require('./gitlab-sso.cjs');
 
 const P='http://portal.localhost:8080', G='http://gitlab.localhost:8929', H='http://hub.localhost:8000';
 const suffix=randomBytes(5).toString('hex');
@@ -21,21 +21,6 @@ async function account(browser,name){
   assert.match(id,/^[0-9a-f]{32}$/);
   const headers={'X-CSRF-Token':await page.locator('[name=csrf]').first().inputValue()};
   return {page,username,id,headers,request:page.request};
-}
-async function sso(actor,url){
-  const {page,id,request}=actor;
-  page.on('response',r=>{
-    if(r.request().isNavigationRequest())console.log('Navigation',new URL(r.url()).pathname,r.status());
-  });
-  await page.goto(url);
-  if (new URL(page.url()).pathname==='/users/sign_in') await page.getByText('Synapse',{exact:true}).first().click();
-  await page.waitForURL(u=>u.origin===G && !u.pathname.startsWith('/users/'),{timeout:15000});
-  const r=await request.get(G+'/api/v4/user');
-  status(r,200);
-  const user=await r.json();
-  assert.equal(user.username,'s_'+id);
-  assert.equal(String(user.id),queryDatabase("SELECT remote_id FROM gitlab_users WHERE user_id='"+id+"'"));
-  console.log('OK GitLab SSO and verified identity');
 }
 async function run(){
   assert.match(process.env.SYNAPSE_DEMO_COMPOSE_PROJECT||'',/^ft11-gl-[a-z0-9]+$/);

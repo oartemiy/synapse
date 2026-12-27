@@ -1,0 +1,12 @@
+*
+!Dockerfile
+!.dockerignore
+!package.json
+!package-lock.json
+!channels.mjs
+!oidc.mjs
+!operator.mjs
+!end.js
+!init.sh
+!patch.py
+!NOTICE

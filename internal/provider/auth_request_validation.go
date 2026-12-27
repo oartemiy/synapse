@@ -42,7 +42,7 @@ func validateAuthRequest(data *oidc.AuthRequest, registration config.Client, res
 	if data.IDTokenHint != "" || (data.ResponseMode != "" && data.ResponseMode != oidc.ResponseModeQuery) {
 		return oidc.ErrInvalidRequest().WithDescription("unsupported authorization parameters")
 	}
-	if data.CodeChallenge != "" || data.CodeChallengeMethod != "" || (registration.MCP || registration.ID == "gitlab" || registration.Secret == "") {
+	if data.CodeChallenge != "" || data.CodeChallengeMethod != "" || (registration.MCP || registration.ID == "gitlab" || registration.ID == "overleaf" || registration.Secret == "") {
 		decoded, err := base64.RawURLEncoding.Strict().DecodeString(data.CodeChallenge)
 		if err != nil || len(decoded) != 32 || data.CodeChallengeMethod != oidc.CodeChallengeMethodS256 {
 			return oidc.ErrInvalidRequest().WithDescription("a valid PKCE S256 challenge is required")

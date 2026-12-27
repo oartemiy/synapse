@@ -1,15 +1,10 @@
 package portal
 
 import (
-	"fmt"
-	"html/template"
 	"net/http"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/oartemiy/synapse/internal/acl"
-	"github.com/oartemiy/synapse/internal/identity"
 	"github.com/oartemiy/synapse/internal/projects"
 )
 
@@ -87,25 +82,3 @@ func (p *handler) openRepository(w http.ResponseWriter, r *http.Request) {
 }
 
 // A continuation is single-use and grants no portal or GitLab access.
-type logoutTickets struct{ pending sync.Map }
-
-func (p *handler) startLogout(w http.ResponseWriter) {
-	ticket := identity.RandomToken()
-	p.tickets.pending.Store(ticket, true)
-	time.AfterFunc(2*time.Minute, func() { p.tickets.pending.Delete(ticket) })
-	p.setCookie(w, "logout", ticket, 120)
-}
-
-func (p *handler) continueLogout(w http.ResponseWriter, r *http.Request) {
-	_, ok := p.tickets.pending.LoadAndDelete(p.cookie(r, "logout"))
-	p.setCookie(w, "logout", "", -1)
-	if !ok || p.cookie(r, "session") != "" {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-	nonce := identity.RandomToken()
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Referrer-Policy", "strict-origin")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action "+p.cfg.GitLabURL+"; script-src 'nonce-"+nonce+"'")
-	_, _ = fmt.Fprintf(w, `<!doctype html><title>Sign out</title><form method="post" action="%s/-/synapse-logout"><button>Continue GitLab sign out</button></form><script nonce="%s">document.forms[0].submit()</script>`, template.HTMLEscapeString(p.cfg.GitLabURL), nonce)
-}

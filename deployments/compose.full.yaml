@@ -1,0 +1,11 @@
+services:
+  portal:
+    environment:
+      SYNAPSE_OIDC_CLIENTS: >-
+        [{"id":"jupyterhub","secret_env":"JUPYTERHUB_CLIENT_SECRET","redirect_uris":["http://hub.localhost:8000/hub/oauth_callback"]},
+         {"id":"gitlab","secret_env":"GITLAB_CLIENT_SECRET","redirect_uris":["http://gitlab.localhost:8929/users/auth/openid_connect/callback"]},
+         {"id":"overleaf","secret_env":"OVERLEAF_CLIENT_SECRET","redirect_uris":["http://overleaf.localhost:8081/auth/synapse/callback"]},
+         {"id":"synapse-local-mcp","mcp":true,"redirect_uris":["http://127.0.0.1:8765/callback"]}]
+  overleaf:
+    environment:
+      SYNAPSE_GITLAB_LOGOUT: "1"

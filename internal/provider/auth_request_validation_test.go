@@ -75,3 +75,20 @@ func TestGitLabRegistration(t *testing.T) {
 		t.Fatal("email scope leaked to Hub")
 	}
 }
+
+func TestOverleafRegistration(t *testing.T) {
+	cl := config.Client{ID: "overleaf", Secret: "confidential"}
+	req := oidc.AuthRequest{Scopes: oidc.SpaceDelimitedArray{oidc.ScopeOpenID, oidc.ScopeProfile}}
+	if validateAuthRequest(&req, cl, "", "") == nil {
+		t.Fatal("missing PKCE accepted")
+	}
+	req.CodeChallengeMethod = oidc.CodeChallengeMethodS256
+	req.CodeChallenge = oidc.NewSHACodeChallenge("verifier")
+	if err := validateAuthRequest(&req, cl, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	req.Scopes = append(req.Scopes, oidc.ScopeEmail)
+	if validateAuthRequest(&req, cl, "", "") == nil {
+		t.Fatal("GitLab email exposed")
+	}
+}

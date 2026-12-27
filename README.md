@@ -760,3 +760,78 @@ node scripts/gitlab-browser-check.cjs
 [Протокол и ограничения испытаний](docs/ft11-gitlab-checks.md)
 
 Для отдельной проверки штатного Resend после браузерного сценария выполните `python3 scripts/gitlab-snapshot.py --resend`. Скрипт создаёт новую тестовую ветку в последнем тестовом проекте и на время проверки включает запись успешных доставок в GitLab. По умолчанию в 19.7 такая история выключена. Для сверки на небольшом стенде без параллельных изменений выполните до и после пересоздания `python3 scripts/gitlab-snapshot.py`. Сравните напечатанные хеши. Скрипт обходит до 100 участников и веток каждого репозитория.
+
+## Overleaf CE и общий выход четырёх систем
+
+[Решение](SYNAPSE_FT11_OVERLEAF_DESIGN.md) · [Проверки и ограничения](docs/ft11-overleaf-checks.md)
+
+Доверенный локальный стенд без платной лицензии. Используется собственная модификация CE 6.4.2 (linux/amd64, на Apple Silicon нужна эмуляция), MongoDB 8 с replica set и Redis 7.4. Полный профиль также запускает GitLab и Lab. Нужны Docker Compose, Chrome, Node 22+, Python 3.10+, OpenSSL, Git, свободные порты 8080, 8000, 8929 и 8081. Удобнее иметь 16 ГиБ RAM и более для Docker. На машине с 7,75 ГиБ у Docker проверяйте клиентов последовательно, не запускайте другие тяжёлые задания. Перед защитой заранее соберите образы.
+
+**Только тестовые данные.** CE не изолирует компиляцию TeX. В демо nginx блокирует основной POST компиляции, PDF не входит в проверку. Это не песочница. Не открывайте CE недоверенным авторам. Web и real-time работают внутри одного контейнера. В отличие от Hub ему не нужен Docker socket. Локальные адреса HTTP в nginx, клиенте и регистрации рассчитаны на loopback. Не публикуйте эти контейнеры наружу.
+
+### Чистый стенд
+
+Выполняйте в одной оболочке из корня чистой копии. Не используйте существующие тома. Остановите другие демо, занимающие те же порты. Не включайте shell tracing, запись HAR и вывод итоговой конфигурации с секретами.
+
+```sh
+demo="$(mktemp -d)"
+export SYNAPSE_DEMO_COMPOSE_PROJECT="ft11-gl-$(openssl rand -hex 5)"
+export SYNAPSE_DEMO_ENV_FILE="$demo/demo.env"
+export NODE_PATH="$demo/node_modules" SYNAPSE_BROWSER_CHANNEL=chrome
+(umask 077
+ for key in POSTGRES_PASSWORD JUPYTERHUB_CLIENT_SECRET MINIO_ROOT_PASSWORD SYNAPSE_MINIO_SECRET_KEY GITLAB_CLIENT_SECRET SYNAPSE_GITLAB_HOOK_KEY OVERLEAF_CLIENT_SECRET OVERLEAF_SESSION_SECRET OVERLEAF_INVITE_TOKEN_SECRET
+ do
+   printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
+ done > "$SYNAPSE_DEMO_ENV_FILE")
+npm install --prefix "$demo" playwright@1.56.1
+full_compose() {
+  docker compose -p "$SYNAPSE_DEMO_COMPOSE_PROJECT" --env-file "$SYNAPSE_DEMO_ENV_FILE" \
+    -f deployments/compose.yaml -f deployments/compose.lab.yaml -f deployments/compose.gitlab.yaml \
+    -f deployments/compose.overleaf.yaml -f deployments/compose.full.yaml "$@"
+}
+wait_gitlab() {
+  until [ "$(curl --max-time 5 -s -o /dev/null -w '%{http_code}' -H 'Host: gitlab.localhost:8929' http://127.0.0.1:8929/api/v4/user)" = 401 ]; do sleep 5; done
+}
+full_compose config -q
+full_compose build portal hub lab overleaf
+docker image inspect synapse-minio-source:2025-10-15 >/dev/null 2>&1 || full_compose build minio
+full_compose up -d gitlab db minio-init olmongo olredis
+wait_gitlab
+python3 scripts/gitlab-demo.py prepare
+full_compose up -d --no-build --wait --wait-timeout 600
+```
+
+Выполняйте prepare для GitLab один раз на пустой установке. Сохраните имя проекта и приватный файл demo.env. Для профиля без GitLab в отдельном новом проекте исключите из функции compose.gitlab.yaml и compose.full.yaml, пропустите запуск GitLab, wait_gitlab и gitlab-demo.py. В этом режиме используйте проверку без --full и пропустите gitlab-snapshot.py. Финальный overlay полного профиля объединяет регистрации клиентов, поскольку Compose заменяет строку SYNAPSE_OIDC_CLIENTS целиком. Прежние профили запускаются без переменных Overleaf.
+
+### Автоматическая проверка и повторный запуск
+
+```sh
+export SYNAPSE_CHECK_PASSWORD="$(openssl rand -hex 24)"
+export SYNAPSE_CHECK_STATE="$demo/check-$(openssl rand -hex 5).json"
+node scripts/overleaf-browser-check.cjs --full
+python3 scripts/gitlab-snapshot.py > "$demo/before"
+full_compose down
+full_compose up -d --no-build --wait --wait-timeout 600
+wait_gitlab
+python3 scripts/gitlab-snapshot.py | diff "$demo/before" -
+node scripts/overleaf-browser-check.cjs --verify
+unset SYNAPSE_CHECK_PASSWORD SYNAPSE_CHECK_STATE
+```
+
+Первый прогон создаёт новые аккаунты, закрытую рукопись и проект, временно меняет членство, публикует и отзывает тестовую страницу. Файл проверки содержит идентификаторы, адрес страницы, уникальный маркер и JWKS. Пароль живёт в окружении оболочки до --verify. Для следующего нового прогона сгенерируйте новый путь и пароль. Для остановки используйте `full_compose down` без -v. Прежние сценарии browser-check, gitlab-browser-check и jupyter-browser-check запускайте по своим инструкциям по очереди на отдельных проектах.
+
+### Показ вручную
+
+1. На [портале](http://portal.localhost:8080/) зарегистрируйте автора A, читателя B и постороннего C. Скопируйте их Account ID. Автор создаёт проект и приглашает B, B принимает приглашение. При необходимости подготовьте GitLab командой `python3 scripts/gitlab-demo.py bind SUB_A SUB_B`.
+2. Подставьте реальные ID в `sh scripts/overleaf-demo.sh prepare SUB_A SUB_B SUB_C`. Команда работает внутри CE, создаёт отдельные аккаунты и рукопись A с файлом main.tex, добавляет B с readOnly. Поле project в SYNAPSE_RESULT — id рукописи. Выполняйте команды оператора по одной. Используйте одну и ту же тройку при повторе.
+3. Создайте страницу, заменив ID в `[Рукопись](http://overleaf.localhost:8081/auth/synapse/project/ID)`. Не используйте приглашения или Link Sharing. Из двух независимых контекстов откройте ссылку. A сохраняет правку, B видит её после обновления. C по прямому адресу `http://overleaf.localhost:8081/project/ID` не должен видеть текст. Владелец управляет доступом через Share. Для тестового читателя доступны команды оператора readAndWrite, readOnly, remove и restore с аргументами SUB_A SUB_B.
+4. Удаление участника из Synapse закрывает страницу. **Для закрытия прямого доступа отдельно удалите участника из Overleaf.** Проверьте прямой URL и старую вкладку. Повторный prepare не восстанавливает отозванный доступ.
+5. Откройте Hub, запустите Lab, откройте закрытый репозиторий и рукопись. Сохраните работу. Sign out в Synapse отзывает сессию, коды и токены, браузер проходит Hub с остановкой Lab, затем Overleaf и GitLab. В каждой системе проверьте старый URL. Выход только из Overleaf сохраняет вход в Synapse. При сбое не переключайте пользователя, пока отдельно не завершите сеансы оставшихся клиентов. Закрытие вкладки прерывает цепочку.
+
+### Сопровождение
+
+Файл `/var/lib/overleaf/synapse/users.json` в томе CE хранит явную привязку issuer и sub к Mongo _id. Технические адреса @synapse.invalid не являются подтверждённой почтой. Оператор отказывает при совпадении существующего адреса. Вход по локальному паролю в демо закрыт. Используются openid profile и S256 с точным `http://overleaf.localhost:8081/auth/synapse/callback`. Токены проверяются в web. Внутренний адрес real-time 127.0.0.1:3097 не публикуется. Сервер видит клиента по той же регистрации, что и браузер. Отдельной схемы или миграции PostgreSQL нет.
+
+Для согласованной копии прекратите запись, дождитесь сохранения документов, остановите службы и сохраните вместе тома PostgreSQL, файлов и MinIO, Hub и персональные тома Lab, GitLab, MongoDB, Redis и Overleaf, приватный env и версии образов. Восстанавливайте на изолированной машине с теми же именами, закройте старые сеансы, проверьте привязки, права, JWKS, файлы и рукописи. При откате верните согласованный комплект данных и образов. Не применяйте старую CE к новой схеме MongoDB без проверки.
+
+Сборка в [deployments/overleaf](deployments/overleaf) применяет патч к закреплённому digest и проверяет точки изменения. [Архив исходников модификации](http://overleaf.localhost:8081/synapse-source.tar.gz) создаётся при сборке до передачи секретов. При обновлении CE повторно проверяйте маршруты, Passport, оба способа записи OT, отзыв прав и выход. Портал и клиент развёрнуты раздельно.
